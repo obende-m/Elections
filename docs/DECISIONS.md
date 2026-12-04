@@ -281,7 +281,7 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
     - zod 4's default messages are written for developers and never name the field, and the API shows the first message to the user. Plain-language messages are therefore set globally through `z.config({ customError })`: on the server they name the field (`lib/validationMessages.ts`), in client forms they do not (`lib/zodMessages.ts`). A message written in a schema always takes precedence.
     - Advisory cleared; `npm audit --omit=dev` now reports only the uuid and react-router items below.
 - **uuid < 11.1.1 (moderate, via exceljs)**: affects v3/v5/v6 called with a caller-supplied buffer; exceljs never does that. Not reachable. Revisit when exceljs updates; `--force` would downgrade exceljs to 3.x.
-- **react-router (moderate: open redirect through a backslash in `<Link>`/`navigate`; SSR deserialisation)**:
+- **react-router (moderate: open redirect through a backslash in `<Link>`/`navigate`; SSR deserialisation)** (resolved 2026-12-04: upgraded to react-router 7.18.7; the client audit reports no vulnerabilities):
   - SSR is not used.
   - The only non-literal redirect targets come from router history state, which a crafted link cannot set. They now also pass `safeInternalPath()`, which refuses anything but a same-origin path.
   - Upgrade with the next client dependency round.
@@ -390,4 +390,40 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
 - **Sign-out** deletes the session and the person's rotated sessions still in their window, so no replaced token stays usable; their other devices stay signed in.
 - **Housekeeping**: creating a session deletes the person's expired sessions.
 - **Trade-off**: someone who stole a refresh token could still use it for up to 30 seconds after the real owner's refresh. Previously the window was zero, but the theft itself remains the problem, and the cookie is httpOnly, path-restricted and Origin-checked. Detecting reuse after the window, by revoking the whole family, is a possible later hardening.
+
+## D-031 Sign-in ignores email letter case; accounts that differ only by case are told apart safely — Accepted (2026-12-04)
+
+- **Before**: sign-in compared the email exactly, so `Ann@x.org` could not sign in as `ann@x.org`. Every account the platform creates is already stored in lowercase, and password reset, invitations and registration already matched any case. Accounts carried over from the original system may be mixed case, and in principle two accounts can differ only by case.
+- **Sign-in**: surrounding spaces are trimmed, and the address is matched ignoring case among active accounts.
+  - One match: that account.
+  - Several (case twins):
+    - the exact spelling wins;
+    - otherwise the single account whose password matches;
+    - anything still ambiguous is refused exactly like a wrong password.
+  - The response never reveals which case applied.
+- **Password reset**: with case twins, only an exact spelling gets a link (never an arbitrary twin). The public answer is the same either way.
+- **The seed**: the first-admin seed lowercases its email and finds an existing account in any case.
+- **Duplicate report**: `server/scripts/find-email-case-duplicates.ts` (read-only, masked output) lists case twins, to be run on a copy of the migrated data in Phase 13.
+- **Not done**: no unique index on `lower(email)`. It would fail on existing twins, so it can be added once the migrated data has none.
+
+## D-032 Access tokens renew silently; the profile is re-read while the workspace is open — Accepted (2026-12-04)
+
+- **Silent renewal (bug found)**: access tokens last 15 minutes, and the client signed the person out on the first 401. Anyone working longer than 15 minutes was sent back to the sign-in page, mid-task.
+  - Now any request refused with 401 renews the session from the refresh cookie (single-flight) and is retried once.
+  - Only a failed renewal signs the person out.
+  - Sign-in, renewal and sign-out requests never trigger a renewal.
+- **Profile re-read**: roles and memberships changed by someone else used to reach the navigation only after a reload. The signed-in profile is now re-read when the tab comes back into view (at most every 15 seconds) and every minute while it is visible.
+  - It is applied only when something changed, so nothing re-renders needlessly.
+  - A removed membership leaves that workspace ("Organization not found").
+  - The server already applied changes immediately; this is the UI catching up.
+
+## D-033 Schedules are entered and shown in the organisation's time zone — Accepted (2026-12-04)
+
+- The election's opening and closing times are typed and shown as wall-clock time in the **organisation's** time zone (Organisation settings), not the device's.
+- This applies to the schedule fields and their summary, the sidebar election card, the dashboard's "Closes …" and the hourly activity chart.
+- **Conversion** (`client/src/lib/datetime.ts`) uses `Intl` only:
+  - a time skipped by a daylight-saving change moves forward by the gap;
+  - an autumn time that occurs twice means its first occurrence.
+- The server still stores UTC.
+- Audit timestamps and similar "when did this happen" times stay in the viewer's own time zone.
 

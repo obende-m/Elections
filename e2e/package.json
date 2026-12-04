@@ -1,0 +1,13 @@
+{
+  "name": "election-platform-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "End-to-end smoke test against a running platform (API checks, then a browser walk-through).",
+  "type": "module",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.49.1"
+  }
+}

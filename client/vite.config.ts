@@ -1,12 +1,32 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+/**
+ * Link previews (WhatsApp, Facebook, Telegram, X) need absolute URLs. With VITE_PUBLIC_SITE_URL set to the
+ * deployed address (e.g. https://elections.example.org), the build writes the absolute og:image and og:url;
+ * without it they stay relative, which works for most browsers but not for every preview crawler.
+ */
+function absoluteLinkPreview(siteUrl: string | undefined): Plugin {
+  const base = (siteUrl ?? '').trim().replace(/\/+$/, '')
+  return {
+    name: 'absolute-link-preview',
+    transformIndexHtml(html) {
+      if (!/^https?:\/\/[^\s"'<>]+$/.test(base)) return html
+      return html
+        .replace('content="/og-image.png"', `content="${base}/og-image.png"`)
+        .replace('<meta property="og:type" content="website" />', `<meta property="og:type" content="website" />
+    <meta property="og:url" content="${base}/" />`)
+    },
+  }
+}
+
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
+    absoluteLinkPreview(loadEnv(mode, process.cwd(), 'VITE_').VITE_PUBLIC_SITE_URL),
   ],
   build: {
     rollupOptions: {
@@ -27,4 +47,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

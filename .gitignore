@@ -35,3 +35,6 @@ Thumbs.db
 
 # Prisma
 server/node_modules/.prisma/
+
+# End-to-end test output
+e2e/e2e-screenshots/

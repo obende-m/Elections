@@ -47,7 +47,9 @@ domain (see the last section).
 2. `client/vercel.json` is already checked in and handles client-side routing (React Router) —
    without it, refreshing on any deep link like `/vote/verify` would 404.
 3. Set the environment variable `VITE_API_URL` to your Render URL + `/api`, e.g.
-   `https://ida-voting-server.onrender.com/api`.
+   `https://your-api.onrender.com/api`, and `VITE_PUBLIC_SITE_URL` to the frontend's own address
+   (e.g. `https://elections.example.org`) so link previews in WhatsApp and other apps show the image
+   (see `client/.env.example`).
 4. Deploy. Then go back to Render and set `CLIENT_URL`/`VOTING_LINK_BASE_URL` to this Vercel URL if
    you hadn't already, and redeploy the backend so CORS/cookies/voting links all point at the right
    place.

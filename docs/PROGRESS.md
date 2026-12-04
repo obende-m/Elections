@@ -40,9 +40,9 @@ Rough completion against the full brief: about 88%.
 | 12 Frontend | Workspace addresses `/o/:orgSlug/...` (D-029), Organisation settings tabs, announcement banner; IDA artwork replaced; clicked through in a browser |
 
 **Verification**:
-- 2026-12-04: fresh DB, 18 migrations; no drift; **218/218 tests**.
+- 2026-12-04: fresh DB, 18 migrations; no drift; **223/223 tests**; client builds; `e2e/smoke.mjs` 79/79 against the local demo; client audit clean.
 - 2026-12-03: fresh DB, 17 migrations; no drift; 212/212 tests; client builds; browser click-through of workspace, console and voter flow at desktop and phone widths.
-- 2026-11-23 (not re-run since): legacy rehearsal kept the original data byte-identical; workspace end-to-end 25/25; console end-to-end 29/29.
+- 2026-11-23 (not re-run since): legacy rehearsal kept the original data byte-identical.
 
 ## Current phase
 Phases 2 to 10, 12 and the automated part of 16 are done. Still open:
@@ -56,14 +56,15 @@ Phases 2 to 10, 12 and the automated part of 16 are done. Still open:
 ## Known issues
 1. Fixed in Phase 7: raw voting links can no longer be retrieved (G2), and the delivery webhook exists (G3).
 2. Messaging has not yet been tried against live provider accounts (Twilio code is IDA's; Resend is tested against a local fake that follows its documentation). The Resend delivery webhook exists (D-027).
-3. Fixed in Phase 6: IDA wording (G8) is gone from voter screens, messages, PDFs and receipts. Remaining: admin schedule fields use the device time zone, not the organisation's.
+3. Fixed in Phase 6: IDA wording (G8) is gone from voter screens, messages, PDFs and receipts. Fixed 2026-12-04 (D-033): schedules are entered and shown in the organisation's time zone.
 4. Fixed 2026-11-29 (D-026): password resets (G9), invitations and approval/rejection notices are emailed.
 5. Fixed 2026-12-03: the UI was clicked through in a browser (desktop and phone) on local demo data. Not yet tried on real devices or with assistive technology.
 6. Fixed 2026-12-03 (D-029): workspace addresses are `/o/:orgSlug/...`; old `/admin/...` addresses redirect.
-7. The client's membership list is loaded at sign-in. A role change by someone else shows in the navigation after the next sign-in or page reload; the server applies it at once.
-8. Fixed in 2.4: tenant RLS policies are built (D-024). The workspace end-to-end script still uses endpoints removed in Phase 7 and needs updating.
+7. Fixed 2026-12-04 (D-032): role and membership changes reach the navigation within a minute (or on returning to the tab); access tokens renew silently instead of signing people out after 15 minutes.
+8. Fixed in 2.4: tenant RLS policies are built (D-024). Fixed 2026-12-04: the end-to-end script is rebuilt in the repository (`e2e/`) for the current flow.
 10. Fixed 2026-12-04 (D-030): reloading during a session refresh no longer signs the person out.
-9. Sign-in matches the email address case-sensitively (password reset and invitations do not). Changing it needs a decision on existing accounts that differ only by case.
+9. Fixed 2026-12-04 (D-031): sign-in ignores email letter case. Run `scripts/find-email-case-duplicates.ts` on the migrated data (Phase 13).
+11. Fixed 2026-12-04: link previews use absolute URLs when `VITE_PUBLIC_SITE_URL` is set; react-router upgraded to 7 (client audit clean).
 
 ## Blockers
 None.
@@ -77,11 +78,12 @@ None.
 - Server: `cd server && npm ci`. Set `DATABASE_URL`/`DIRECT_URL` to a Postgres database whose name ends in `_test` for tests, then `npx prisma migrate deploy && npm test`.
 - Demo data: set the `SEED_ADMIN_*` variables, then run `npm run prisma:seed` (creates the platform super admin) and `npx ts-node prisma/seed-demo.ts` (localhost only: a "Demo Community Association" owned by that admin).
 - Client: `cd client && npm ci && npm run dev`.
+- End-to-end smoke test against the running local platform: see `e2e/README.md`.
   - Sign in at `/admin/login` with the seed admin; platform staff without an organisation land on `/platform`.
   - Organisations can self-register at `/register`.
 
 ## Next recommended action
-**Phase 13 IDA migration rehearsal** on a real dump, which needs the owner. Without it: updating the workspace end-to-end script to the Phase 7 flow, and the react-router v7 upgrade (D-025).
+**Phase 13 IDA migration rehearsal** on a real dump, which needs the owner. Without it: the production-readiness items, and the alternative SMS/WhatsApp providers (Termii, Meta).
 
 **Before any live send**: configure `PUBLIC_SERVER_URL` and `TWILIO_AUTH_TOKEN` (delivery webhook), the provider credentials (`SMS_ENABLED`/`WHATSAPP_ENABLED` + Twilio, or `EMAIL_PROVIDER=resend` + `RESEND_API_KEY` + `EMAIL_FROM`), and do a sandbox trial with a handful of test numbers.
 

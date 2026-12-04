@@ -30,6 +30,29 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
   onUnauthorized = handler;
 }
 
+/**
+ * Renews the session (refresh cookie -> new access token) and reports whether it worked. Access tokens
+ * last 15 minutes, so a request refused with 401 is renewed and retried once before anyone is signed out.
+ */
+let refreshSession: (() => Promise<boolean>) | null = null;
+
+export function setSessionRefresher(handler: (() => Promise<boolean>) | null) {
+  refreshSession = handler;
+}
+
+/** Endpoints that must never trigger a renewal (they are the sign-in and renewal flow themselves). */
+const NO_RENEWAL = ['/auth/login', '/auth/refresh', '/auth/logout'];
+
+/** Sends the request; on 401 renews the session once and resends with the new token. */
+async function sendWithRenewal(path: string, build: () => RequestInit): Promise<Response> {
+  let res = await safeFetch(`${API_BASE_URL}${path}`, build());
+  if (res.status === 401 && refreshSession && !NO_RENEWAL.some((p) => path.startsWith(p))) {
+    if (await refreshSession()) res = await safeFetch(`${API_BASE_URL}${path}`, build());
+  }
+  if (res.status === 401) onUnauthorized?.();
+  return res;
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -62,7 +85,7 @@ async function messageFrom(res: Response, payload: { message?: unknown } | null,
 
 /** Thin fetch wrapper: injects the bearer token, sends cookies for the refresh flow, and normalizes errors. */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const res = await safeFetch(`${API_BASE_URL}${path}`, {
+  const res = await sendWithRenewal(path, () => ({
     method: options.method ?? 'GET',
     credentials: 'include',
     headers: {
@@ -71,11 +94,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       ...(options.headers ?? {}),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-
-  if (res.status === 401) {
-    onUnauthorized?.();
-  }
+  }));
 
   if (!res.ok) {
     throw await readError(res, 'Request failed');
@@ -87,14 +106,11 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
 /** Triggers a browser download for a CSV (or other file) endpoint, e.g. voter/voting-link exports. */
 export async function apiDownload(path: string, filename: string): Promise<void> {
-  const res = await safeFetch(`${API_BASE_URL}${path}`, {
+  const res = await sendWithRenewal(path, () => ({
     credentials: 'include',
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-  });
+  }));
 
-  if (res.status === 401) {
-    onUnauthorized?.();
-  }
   if (!res.ok) {
     throw await readError(res, 'Download failed');
   }
@@ -112,16 +128,12 @@ export async function apiDownload(path: string, filename: string): Promise<void>
 
 /** Multipart upload (e.g. CSV/XLSX voter import) — omits the JSON content-type so the browser sets the multipart boundary. */
 export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
-  const res = await safeFetch(`${API_BASE_URL}${path}`, {
+  const res = await sendWithRenewal(path, () => ({
     method: 'POST',
     credentials: 'include',
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     body: formData,
-  });
-
-  if (res.status === 401) {
-    onUnauthorized?.();
-  }
+  }));
 
   if (!res.ok) {
     throw await readError(res, 'Upload failed');

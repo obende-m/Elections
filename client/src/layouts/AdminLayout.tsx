@@ -75,8 +75,8 @@ function initials(name?: string) {
     .join('');
 }
 
-function formatWindow(start?: string | null, end?: string | null) {
-  const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+function formatWindow(start: string | null | undefined, end: string | null | undefined, timeZone: string) {
+  const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone });
   if (start && end) return `${fmt(start)} → ${fmt(end)}`;
   if (end) return `Closes ${fmt(end)}`;
   if (start) return `Opens ${fmt(start)}`;
@@ -127,7 +127,7 @@ function WorkspaceSwitcher({ ws }: { ws: WorkspaceValue }) {
             <ElectionStatusBadge status={election.status} locked={election.isLocked} />
           </div>
           <p className="mt-2 font-serif text-[1.05rem] leading-snug line-clamp-2">{election.title}</p>
-          <p className="mt-1 text-[0.75rem] text-secondary tabular">{formatWindow(election.startTime, election.endTime)}</p>
+          <p className="mt-1 text-[0.75rem] text-secondary tabular">{formatWindow(election.startTime, election.endTime, ws.organization.timezone || 'UTC')}</p>
         </Link>
       )}
     </div>

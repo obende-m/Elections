@@ -7,7 +7,7 @@ import { useCurrentElection, useUpdateElection, useOpenElection, usePauseElectio
 import { LockBanner } from '../../features/elections/LockBanner';
 import { ElectionSettingsCard } from '../../features/elections/ElectionSettingsCard';
 import { useWorkspace } from '../../features/workspace/WorkspaceContext';
-import { isoToLocalInput, localInputToIso, timezoneLabel } from '../../lib/datetime';
+import { formatInZone, isValidLocalInput, isoToLocalInput, localInputToIso, timezoneLabel } from '../../lib/datetime';
 import { cn } from '../../lib/cn';
 import type { ElectionFormValues, ElectionStatus } from '../../features/elections/types';
 
@@ -20,11 +20,12 @@ const electionSchema = z
     endTime: z.string().optional(),
   })
   .superRefine((values, ctx) => {
-    const start = localInputToIso(values.startTime);
-    const end = localInputToIso(values.endTime);
+    // Both times are wall-clock times in the same (organisation) zone, so they compare as written.
+    const start = isValidLocalInput(values.startTime) ? values.startTime! : null;
+    const end = isValidLocalInput(values.endTime) ? values.endTime! : null;
     if (values.startTime && !start) ctx.addIssue({ code: 'custom', path: ['startTime'], message: 'Enter a valid date and time' });
     if (values.endTime && !end) ctx.addIssue({ code: 'custom', path: ['endTime'], message: 'Enter a valid date and time' });
-    if (start && end && new Date(end).getTime() <= new Date(start).getTime()) {
+    if (start && end && end <= start) {
       ctx.addIssue({ code: 'custom', path: ['endTime'], message: 'Voting must close after it opens' });
     }
   });
@@ -43,16 +44,16 @@ function stageIndex(status: ElectionStatus) {
   return status === 'DRAFT' ? 0 : status === 'ACTIVE' || status === 'PAUSED' ? 1 : status === 'CLOSED' ? 2 : 3;
 }
 
-function formatScheduled(iso: string | null) {
-  if (!iso) return 'Not scheduled';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? 'Not scheduled' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+function formatScheduled(iso: string | null, timeZone: string) {
+  return formatInZone(iso, timeZone) || 'Not scheduled';
 }
 
 export function SettingsPage() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const { can } = useWorkspace();
+  const { can, organization } = useWorkspace();
+  // Schedules are entered and shown in the organisation's time zone, whatever the device is set to.
+  const tz = organization.timezone || 'UTC';
   const canEdit = can('election.edit');
   const canRunLifecycle = can('election.lifecycle');
   const canArchive = can('election.archive');
@@ -77,14 +78,15 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (election) {
-      reset({ title: election.title, year: election.year, description: election.description ?? '', startTime: isoToLocalInput(election.startTime), endTime: isoToLocalInput(election.endTime) });
+      reset({ title: election.title, year: election.year, description: election.description ?? '', startTime: isoToLocalInput(election.startTime, tz), endTime: isoToLocalInput(election.endTime, tz) });
     }
-  }, [election, reset]);
+  }, [election, reset, tz]);
 
-  const tzLabel = useMemo(() => timezoneLabel(), []);
+  const tzLabel = useMemo(() => timezoneLabel(tz), [tz]);
   const startValue = watch('startTime');
   const endValue = watch('endTime');
-  const endIsPast = Boolean(endValue) && new Date(endValue as string).getTime() < Date.now();
+  const endIso = localInputToIso(endValue, tz);
+  const endIsPast = Boolean(endIso) && new Date(endIso!).getTime() < Date.now();
 
   const run = async (action: () => Promise<unknown>, success: string, confirmOpts?: Parameters<typeof confirm>[0]) => {
     if (confirmOpts && !(await confirm(confirmOpts))) return;
@@ -99,8 +101,8 @@ export function SettingsPage() {
   const onSubmit = (values: ElectionFormData) => {
     const payload: Partial<ElectionFormValues> = { title: values.title, year: values.year, description: values.description };
     if (dirtyFields.startTime || dirtyFields.endTime) {
-      payload.startTime = localInputToIso(values.startTime);
-      payload.endTime = localInputToIso(values.endTime);
+      payload.startTime = localInputToIso(values.startTime, tz);
+      payload.endTime = localInputToIso(values.endTime, tz);
     }
     return run(() => updateElection.mutateAsync(payload), 'Election details saved');
   };
@@ -219,8 +221,8 @@ export function SettingsPage() {
               <div>
                 <p className="font-medium">Voting schedule</p>
                 <p className="mt-1 text-[0.8125rem] text-secondary">
-                  The election opens and closes automatically at these times. Leave empty to open or close manually. Times are in{' '}
-                  <span className="font-medium text-on-background">{tzLabel}</span> and stored in UTC.
+                  The election opens and closes automatically at these times. Leave empty to open or close manually. Times are in the organisation’s time zone,{' '}
+                  <span className="font-medium text-on-background">{tzLabel}</span>, whatever this device is set to. Change it in Organisation settings.
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -264,8 +266,8 @@ export function SettingsPage() {
             {[
               ['Positions', String(election._count?.positions ?? 0)],
               ['Registered voters', String(election._count?.voters ?? 0)],
-              ['Opens', formatScheduled(election.startTime)],
-              ['Closes', formatScheduled(election.endTime)],
+              ['Opens', formatScheduled(election.startTime, tz)],
+              ['Closes', formatScheduled(election.endTime, tz)],
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4 px-5 sm:px-6 py-3.5">
                 <dt className="text-secondary">{k}</dt>

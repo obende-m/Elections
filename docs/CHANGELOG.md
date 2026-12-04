@@ -4,6 +4,36 @@ Chronological record of every change made to the platform copy. The IDA original
 
 ---
 
+## 2026-12-04 — Sign-in email case, schedule time zone, role changes, link previews, end-to-end script, react-router 7
+
+**What & why**: the owner asked for the open smaller items to be fixed. While doing so, a bigger bug turned up: the client signed people out 15 minutes after signing in (D-032).
+
+- **Sign-in ignores email letter case (D-031)**:
+  - an exact spelling wins among accounts that differ only by case, else the one whose password matches; anything ambiguous is refused;
+  - password reset gives a link only to an exact spelling when such accounts exist;
+  - the seed lowercases its email;
+  - new read-only `server/scripts/find-email-case-duplicates.ts`.
+- **Schedules in the organisation's time zone (D-033)**: the schedule fields, the summary, the sidebar card, the dashboard countdown and the activity chart. DST gaps and repeated hours are handled.
+- **Role changes appear without a reload (D-032)**: the profile is re-read on tab focus and every minute while visible, and applied only when it changed.
+- **Silent session renewal (D-032)**:
+  - a 401 renews the session once and retries the request;
+  - before this, the client signed people out 15 minutes after sign-in;
+  - checked in a browser by invalidating the access token mid-session: two refused requests led to one renewal, both were retried successfully, and the person stayed signed in.
+- **Link previews**: with `VITE_PUBLIC_SITE_URL` set, the build writes absolute `og:image` and `og:url` (`vite.config.ts`); `client/.env.example` and `DEPLOYMENT.md` document it.
+- **End-to-end script, rebuilt in the repository (`e2e/`)**: the old scripts lived in temporary files that were cleaned up, and used endpoints removed in Phase 7.
+  - **API checks** follow the current flow: sign-in in a different case, workspace data, analytics fields, send preview, reports, certified records, console endpoints, no voting link in any response, an optional voter casting once.
+  - **Browser walk-through**, desktop and phone: every workspace and console page; redirects; the unknown-organisation page; reload during refresh; the schedule time-zone note; the announcement round trip; an optional phone voter.
+  - Refuses non-local targets unless `E2E_ALLOW_REMOTE=1`.
+- **react-router 7.18.7** (from 6.30): the client audit now reports no vulnerabilities (it reported one high and one moderate before). No code changes were needed.
+
+**Tests**
+- Server: fresh DB, 18 migrations; no drift; **`npm test` 223/223** ✅ (new `auth-email-case`, 5 tests).
+- Client typecheck and build ✅. `npm audit`: client 0 vulnerabilities.
+- Time-zone conversion checked for Lagos, London (summer and winter), New York (spring gap, autumn repeat), Kolkata and UTC.
+- `e2e/smoke.mjs` against the local demo: **79/79**; the phone voter flow passed in the run before (one unused demo link was left for the final run).
+
+---
+
 ## 2026-12-04 — Reloading during a session refresh no longer signs people out
 
 **What & why**:

@@ -24,14 +24,14 @@ const ACTIVITY: Record<string, { text: string; icon: string }> = {
   ELECTION_UNLOCKED: { text: 'Election unlocked', icon: 'lock_open' },
 };
 
-function countdown(endTime: string | null, status?: string) {
+function countdown(endTime: string | null, status: string | undefined, timeZone: string) {
   if (!endTime) return { value: '—', help: 'No closing time set' };
   const ms = new Date(endTime).getTime() - Date.now();
   if (ms <= 0) return { value: '00:00:00', help: status === 'CLOSED' ? 'Polls have closed' : 'Closing time reached' };
   const s = Math.floor(ms / 1000);
   const d = Math.floor(s / 86400);
   const hms = [Math.floor((s % 86400) / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
-  return { value: d > 0 ? `${d}d ${hms.slice(0, 5)}` : hms, help: `Closes ${new Date(endTime).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` };
+  return { value: d > 0 ? `${d}d ${hms.slice(0, 5)}` : hms, help: `Closes ${new Date(endTime).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone })}` };
 }
 
 function relTime(iso: string) {
@@ -43,7 +43,7 @@ function relTime(iso: string) {
 }
 
 /** Hourly activity as a thin-bar column chart with a cumulative-turnout line overlay. */
-function ActivityChart({ points, registered }: { points: TimelinePoint[]; registered: number }) {
+function ActivityChart({ points, registered, timeZone }: { points: TimelinePoint[]; registered: number; timeZone: string }) {
   const max = Math.max(1, ...points.map((p) => p.ballotsCast));
   const W = 100;
   const H = 100;
@@ -51,7 +51,7 @@ function ActivityChart({ points, registered }: { points: TimelinePoint[]; regist
   const line = points
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${(i + 0.5) * step},${H - Math.min(100, p.cumulativeTurnoutPct)}`)
     .join(' ');
-  const label = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric' });
+  const label = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', timeZone });
   return (
     <figure className="m-0">
       <div
@@ -102,7 +102,10 @@ function ActivityChart({ points, registered }: { points: TimelinePoint[]; regist
 
 export function DashboardPage() {
   const { toast } = useToast();
-  const canManage = useWorkspace().can('election.lock');
+  const { can, organization } = useWorkspace();
+  const canManage = can('election.lock');
+  // Schedule and activity times are shown in the organisation's time zone, not the device's.
+  const orgTimeZone = organization.timezone || 'UTC';
   const link = useWorkspaceLink();
   const { data: electionData } = useCurrentElection();
   const election = electionData?.election;
@@ -124,7 +127,7 @@ export function DashboardPage() {
     setLockModalOpen(false);
   };
 
-  const cd = countdown(endTime, analytics?.election.status);
+  const cd = countdown(endTime, analytics?.election.status, orgTimeZone);
   const fmt = (n?: number) => (n === undefined ? '—' : n.toLocaleString());
 
   return (
@@ -199,7 +202,7 @@ export function DashboardPage() {
             {isLoading ? (
               <Skeleton className="h-60 rounded-lg" />
             ) : analytics && analytics.timeline.length > 0 ? (
-              <ActivityChart points={analytics.timeline} registered={analytics.registeredVoters} />
+              <ActivityChart points={analytics.timeline} registered={analytics.registeredVoters} timeZone={orgTimeZone} />
             ) : (
               <div className="h-60 rounded-lg border border-dashed border-outline-variant flex flex-col items-center justify-center gap-2 text-secondary">
                 <Icon name="how_to_vote" size={24} />

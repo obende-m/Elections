@@ -14,7 +14,8 @@ const prisma = new PrismaClient();
  * it has no access to any organisation's elections unless it is also made a member of it (D-006).
  */
 async function main() {
-  const email = process.env.SEED_ADMIN_EMAIL;
+  // Stored in lowercase, like every account the application creates (D-031).
+  const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const fullName = process.env.SEED_ADMIN_NAME;
   const password = process.env.SEED_ADMIN_PASSWORD;
 
@@ -28,7 +29,7 @@ async function main() {
     return;
   }
 
-  const existing = await prisma.user.findUnique({ where: { email } });
+  const existing = await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } });
   if (existing) {
     await prisma.user.update({ where: { id: existing.id }, data: { platformRole: 'PLATFORM_SUPER_ADMIN' } });
     console.log(`No platform super admin existed; granted to ${existing.email}`);
