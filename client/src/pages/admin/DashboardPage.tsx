@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SecretBallotNotice } from '../../features/analytics/SecretBallotNotice';
 import { Link } from 'react-router-dom';
 import { Button, Card, CardHeader, CardTitle, ElectionStatusBadge, Icon, ProgressBar, Skeleton, StatCard, useToast } from '../../components/ui';
 import { useCurrentElection, useLockElection } from '../../features/elections/useElection';
@@ -6,9 +7,9 @@ import { LockBanner } from '../../features/elections/LockBanner';
 import { LockReasonModal } from '../../features/elections/LockReasonModal';
 import { LinksCard } from '../../components/LinksCard';
 import { useAnalytics } from '../../features/analytics/useAnalytics';
-import { useAuth } from '../../features/auth/AuthContext';
-import { canManageElection } from '../../features/auth/permissions';
+import { useWorkspace } from '../../features/workspace/WorkspaceContext';
 import type { RecentActivityEntry, TimelinePoint } from '../../features/analytics/types';
+import { useWorkspaceLink } from '../../features/workspace/WorkspaceContext';
 
 const ACTIVITY: Record<string, { text: string; icon: string }> = {
   VOTE_CAST: { text: 'Ballot submitted', icon: 'how_to_vote' },
@@ -101,8 +102,8 @@ function ActivityChart({ points, registered }: { points: TimelinePoint[]; regist
 
 export function DashboardPage() {
   const { toast } = useToast();
-  const { user } = useAuth();
-  const canManage = canManageElection(user?.role);
+  const canManage = useWorkspace().can('election.lock');
+  const link = useWorkspaceLink();
   const { data: electionData } = useCurrentElection();
   const election = electionData?.election;
   const { data: analytics, isLoading, isError, error, refetch, isFetching } = useAnalytics();
@@ -129,6 +130,7 @@ export function DashboardPage() {
   return (
     <>
       {election && <LockBanner election={election} />}
+      <SecretBallotNotice analytics={analytics} />
 
       {isError && (
         <div role="alert" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-error/25 bg-error-container/50 px-4 py-3">
@@ -151,18 +153,34 @@ export function DashboardPage() {
           <h1 className="font-serif text-display text-on-background max-w-4xl">{analytics?.election.title ?? election?.title ?? 'Election'}</h1>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <Link to="/admin/results" className="inline-flex items-center gap-2 h-11 px-5 rounded-lg bg-primary text-on-primary text-[0.875rem] font-medium hover:bg-primary-hover transition-colors">
+          <Link to={link('results')} className="inline-flex items-center gap-2 h-11 px-5 rounded-lg bg-primary text-on-primary text-[0.875rem] font-medium hover:bg-primary-hover transition-colors">
             View results <Icon name="arrow_forward" size={16} />
           </Link>
-          <Link to="/admin/voters" className="inline-flex items-center gap-2 h-11 px-5 rounded-lg border border-outline-variant bg-surface-container-lowest text-[0.875rem] font-medium hover:border-outline transition-colors">
+          <Link to={link('voters')} className="inline-flex items-center gap-2 h-11 px-5 rounded-lg border border-outline-variant bg-surface-container-lowest text-[0.875rem] font-medium hover:border-outline transition-colors">
             Manage voters
           </Link>
         </div>
       </section>
 
       <section aria-busy={isLoading} className="stagger grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard label="Registered voters" value={fmt(analytics?.registeredVoters)} icon="groups" helpText="On the roll for this election" />
-        <StatCard label="Ballots cast" value={fmt(analytics?.ballotsCast)} icon="how_to_vote" helpText={analytics ? `${fmt(analytics.abstainedVoters)} yet to vote` : 'Verified submissions'} />
+        <StatCard
+          label="Registered voters"
+          value={fmt(analytics?.registeredVoters)}
+          icon="groups"
+          helpText={analytics?.eligibleVoters !== undefined && analytics.eligibleVoters !== analytics.registeredVoters ? `${fmt(analytics.eligibleVoters)} eligible (active)` : 'On the roll for this election'}
+        />
+        <StatCard
+          label="Voted"
+          value={fmt(analytics?.ballotsCast)}
+          icon="how_to_vote"
+          helpText={
+            !analytics
+              ? 'Verified submissions'
+              : analytics.eligibleNotVoted !== undefined
+                ? `${fmt(analytics.eligibleNotVoted)} eligible voters yet to vote`
+                : `${fmt(analytics.abstainedVoters)} yet to vote`
+          }
+        />
         <StatCard label="Turnout" value={analytics ? `${analytics.turnoutPct.toFixed(1)}%` : '—'} icon="percent">
           <ProgressBar value={analytics?.turnoutPct ?? 0} label="Turnout" className="mt-2" />
         </StatCard>
@@ -200,10 +218,10 @@ export function DashboardPage() {
             </CardHeader>
             <ul className="ruled">
               {[
-                { icon: 'group_add', label: 'Register or import voters', to: '/admin/voters' },
-                { icon: 'list_alt', label: 'Review the ballot', to: '/admin/positions' },
-                { icon: 'description', label: 'Download reports', to: '/admin/reports' },
-                { icon: 'security', label: 'Open the audit trail', to: '/admin/audit' },
+                { icon: 'group_add', label: 'Register or import voters', to: link('voters') },
+                { icon: 'list_alt', label: 'Review the ballot', to: link('positions') },
+                { icon: 'description', label: 'Download reports', to: link('reports') },
+                { icon: 'security', label: 'Open the audit trail', to: link('audit') },
               ].map((a) => (
                 <li key={a.to}>
                   <Link to={a.to} className="group flex items-center gap-3 px-5 sm:px-6 h-14 text-[0.9rem] hover:bg-surface-bright transition-colors">
@@ -239,7 +257,7 @@ export function DashboardPage() {
             </Button>
             {!canManage && (
               <p id="lock-permission-note" className="mt-2 text-[0.75rem] text-secondary">
-                Requires an Election Committee or Super Admin account.
+                Requires an electoral committee role.
               </p>
             )}
           </Card>
@@ -249,7 +267,7 @@ export function DashboardPage() {
       <Card>
         <CardHeader>
           <CardTitle kicker="Audit-logged">Recent activity</CardTitle>
-          <Link to="/admin/audit" className="text-[0.8125rem] font-medium text-primary hover:underline underline-offset-4">
+          <Link to={link('audit')} className="text-[0.8125rem] font-medium text-primary hover:underline underline-offset-4">
             Full audit trail
           </Link>
         </CardHeader>

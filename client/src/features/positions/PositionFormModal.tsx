@@ -12,7 +12,8 @@ const positionSchema = z.object({
   maxSelections: z.coerce.number().int().min(1, 'Must allow at least 1 selection'),
 });
 
-type PositionFormData = z.infer<typeof positionSchema>;
+type PositionFormData = z.output<typeof positionSchema>;
+type PositionFormInput = z.input<typeof positionSchema>;
 
 export interface PositionFormModalProps {
   open: boolean;
@@ -32,7 +33,7 @@ export function PositionFormModal({ open, onClose, position, onSuccess }: Positi
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<PositionFormData>({ resolver: zodResolver(positionSchema) });
+  } = useForm<PositionFormInput, unknown, PositionFormData>({ resolver: zodResolver(positionSchema) });
 
   useEffect(() => {
     if (open) {

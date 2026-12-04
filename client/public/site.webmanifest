@@ -1,13 +1,27 @@
 {
-  "name": "IDA Election Portal",
-  "short_name": "IDA Vote",
-  "description": "Official electronic voting portal of the Igarra Development Association.",
+  "name": "Election Portal",
+  "short_name": "Elections",
+  "description": "Secure online elections: private voting links, secret ballots and certified results.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f6f4ef",
   "theme_color": "#f6f4ef",
   "icons": [
-    { "src": "/logo-mark.png", "sizes": "632x632", "type": "image/png", "purpose": "any" },
-    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+    {
+      "src": "/logo-mark.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
   ]
 }

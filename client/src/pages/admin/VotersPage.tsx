@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 import { ActionMenu, Badge, Button, Card, DataTable, PageHeader, Pagination, SearchInput, Tabs, useConfirm, useToast, type DataTableColumn, type MenuItem } from '../../components/ui';
-import { useDeleteVoter, useIssueToken, useMarkSentFromMyPhone, useRevokeToken, useMessagingStatus, useReplaceToken, useSendInvite, useSetVoterActive, useVotersList } from '../../features/voters/useVoters';
+import { useDeleteVoter, useRevokeToken, useSetVoterActive, useVotersList } from '../../features/voters/useVoters';
 import { votersApi } from '../../features/voters/votersApi';
-import { buildInviteMessage, buildShortSmsMessage, smsUrl } from '../../features/voters/inviteMessage';
+import { SendLinksModal } from '../../features/distribution/SendLinksModal';
 import { VoterFormModal } from '../../features/voters/VoterFormModal';
 import { ImportVotersModal } from '../../features/voters/ImportVotersModal';
-import { useCurrentElection } from '../../features/elections/useElection';
+import { useCurrentElection, useElectionSettings } from '../../features/elections/useElection';
+import { useWorkspace } from '../../features/workspace/WorkspaceContext';
 import { LockBanner } from '../../features/elections/LockBanner';
 import type { Voter } from '../../features/voters/types';
 
 type BadgeVariant = 'neutral' | 'gold' | 'success' | 'error' | 'teal';
 
-/** A link only counts as "sent" once it actually went out (Twilio accepted it, or the admin confirmed sending it from their phone). */
+/** A link only counts as "sent" once a provider accepted it (a failed message does not count). */
 function statusOf(v: Voter): { label: string; variant: BadgeVariant } {
   switch (v.votingStatus) {
     case 'NOT_ISSUED':
@@ -25,11 +26,11 @@ function statusOf(v: Voter): { label: string; variant: BadgeVariant } {
   }
 }
 
-const SENT_VIA: Record<NonNullable<Voter['linkSentVia']>, string> = { SMS: 'by SMS', MY_SMS: 'from my phone', WHATSAPP: 'by WhatsApp' };
+const SENT_VIA: Record<NonNullable<Voter['linkSentVia']>, string> = { SMS: 'by SMS', WHATSAPP: 'by WhatsApp', EMAIL: 'by email', MY_SMS: 'from an admin phone' };
 
-function sentNote(v: Voter): string | null {
+function sentNote(v: Voter, timeZone: string): string | null {
   if (v.votingStatus !== 'ISSUED' || !v.linkSentAt || !v.linkSentVia) return null;
-  const when = new Date(v.linkSentAt).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Africa/Lagos' });
+  const when = new Date(v.linkSentAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone });
   return `${SENT_VIA[v.linkSentVia]} · ${when}`;
 }
 
@@ -55,7 +56,8 @@ export function VotersPage() {
   const [page, setPage] = useState(1);
   const [formVoter, setFormVoter] = useState<Voter | null | undefined>(undefined);
   const [importOpen, setImportOpen] = useState(false);
-  const [exporting, setExporting] = useState<'voters' | 'links' | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [sendTo, setSendTo] = useState<Voter[] | null>(null);
 
   useEffect(() => setPage(1), [debouncedSearch, tab]);
 
@@ -71,18 +73,13 @@ export function VotersPage() {
   const { data: electionData } = useCurrentElection();
   const election = electionData?.election;
   const isLocked = election?.isLocked ?? false;
+  const { organization, can } = useWorkspace();
+  const settings = useElectionSettings();
+  const canSend = can('distribution.send');
 
   const setActive = useSetVoterActive();
   const deleteVoter = useDeleteVoter();
-  const issueToken = useIssueToken();
   const revokeToken = useRevokeToken();
-  const replaceToken = useReplaceToken();
-  const sendInvite = useSendInvite();
-  const markSentFromMyPhone = useMarkSentFromMyPhone();
-  const messaging = useMessagingStatus().data;
-  const smsAuto = messaging?.sms ?? false;
-  const [autoSending, setAutoSending] = useState<string | null>(null);
-
   const attempt = async (failureTitle: string, action: () => Promise<void>) => {
     try {
       await action();
@@ -105,101 +102,20 @@ export function VotersPage() {
     });
   };
 
-  const copyLink = async (v: Voter) => {
-    try {
-      const { votingLink } = await votersApi.votingLink(v.id);
-      await navigator.clipboard.writeText(
-        buildInviteMessage({ fullName: v.fullName, votingLink, electionTitle: election?.title, startTime: election?.startTime, endTime: election?.endTime })
-      );
-      toast({ title: 'Message copied', description: `Paste it into WhatsApp, SMS or email for ${v.fullName}. Their link is inside.`, variant: 'success' });
-    } catch {
-      toast({ title: 'Could not copy link', variant: 'error' });
-    }
-  };
-
-  /**
-   * Opens this phone's Messages app on the member's number with the message and link already typed.
-   * The site can't see whether Send was tapped, so it asks afterwards; only "Yes" marks the link as sent.
-   */
-  const sendOnMySms = async (v: Voter) => {
-    if (!smsUrl(v.phone, '')) {
-      toast({ title: 'No usable phone number', description: `Add ${v.fullName}'s phone number (Edit details), then try again.`, variant: 'error' });
-      return;
-    }
-    try {
-      const { votingLink } = await votersApi.votingLink(v.id);
-      const url = smsUrl(v.phone, buildShortSmsMessage({ fullName: v.fullName, votingLink, electionTitle: election?.title, startTime: election?.startTime, endTime: election?.endTime }));
-      if (!url) throw new Error('bad number');
-      // sms: hands off to the Messages app; this page stays open.
-      window.location.href = url;
-    } catch {
-      toast({ title: 'Could not open Messages', variant: 'error' });
-      return;
-    }
-    // Waiting here for when the admin comes back from the Messages app.
-    const sent = await confirm({
-      title: `Did the SMS to ${v.fullName} go?`,
-      message: 'Choose "Yes, I sent it" only if you tapped Send in your Messages app. Their row will then show "Link sent".',
-      confirmLabel: 'Yes, I sent it',
-      cancelLabel: 'Not yet',
-    });
-    if (!sent) return;
-    await attempt('Could not mark as sent', async () => {
-      await markSentFromMyPhone.mutateAsync(v.id);
-      toast({ title: 'Marked as sent', description: `${v.fullName}'s link was sent from your phone.`, variant: 'success' });
-    });
-  };
-
-  /** Sends this member's link by SMS from the server (Twilio): no app to open, nothing to tap. */
-  const sendSms = async (v: Voter) => {
-    if (autoSending) return;
-    if (!smsAuto) {
-      toast({ title: 'Automatic SMS is not set up', description: 'Use "Open in my SMS" from the row menu to send it from your own phone instead.', variant: 'error' });
-      return;
-    }
-    const again = v.linkSentAt ? ` Their link was already sent ${sentNote(v)}; this sends it again.` : '';
-    if (!(await confirm({ title: `Send ${v.fullName}'s link by SMS?`, message: `They will receive a text message with their personal voting link now.${again}`, confirmLabel: 'Send now' }))) return;
-    setAutoSending(v.id);
-    try {
-      const { toNumber } = await sendInvite.mutateAsync({ id: v.id, channel: 'sms' });
-      toast({ title: 'SMS sent', description: `Twilio accepted the message to ${v.fullName} (${toNumber}). Delivery can still fail; check Twilio's logs if it doesn't arrive.`, variant: 'success' });
-    } catch (err) {
-      toast({ title: 'SMS not sent', description: err instanceof Error ? err.message : undefined, variant: 'error' });
-    } finally {
-      setAutoSending(null);
-    }
-  };
-
-  const issue = (v: Voter) =>
-    attempt('Could not issue link', async () => {
-      await issueToken.mutateAsync(v.id);
-      toast({ title: 'Voting link issued', description: `Now tap Send SMS to send it to ${v.fullName}.`, variant: 'success' });
-    });
-
-  const replace = async (v: Voter) => {
-    if (v.votingStatus === 'ISSUED' && !(await confirm({ title: 'Issue a new link?', message: `${v.fullName}'s current link will stop working immediately.`, confirmLabel: 'Issue new link' }))) return;
-    await attempt('Could not issue a new link', async () => {
-      await replaceToken.mutateAsync(v.id);
-      toast({ title: 'New voting link issued', description: 'The previous link was revoked.', variant: 'success' });
-    });
-  };
-
   const revoke = async (v: Voter) => {
-    if (!(await confirm({ title: 'Revoke voting link?', message: `${v.fullName} will not be able to vote until a new link is issued.`, confirmLabel: 'Revoke link', tone: 'danger' }))) return;
+    if (!(await confirm({ title: 'Revoke voting link?', message: `${v.fullName} will not be able to vote until they are sent a new link.`, confirmLabel: 'Revoke link', tone: 'danger' }))) return;
     await attempt('Could not revoke link', async () => {
       await revokeToken.mutateAsync(v.id);
       toast({ title: 'Voting link revoked', variant: 'success' });
     });
   };
 
-  const exportList = async (kind: 'voters' | 'links') => {
-    setExporting(kind);
+  const exportList = async () => {
+    setExporting(true);
     try {
-      await attempt(kind === 'voters' ? 'Could not export the voter list' : 'Could not download voting links', () =>
-        kind === 'voters' ? votersApi.exportVoters(query) : votersApi.exportVotingLinks()
-      );
+      await attempt('Could not export the voter list', () => votersApi.exportVoters(query));
     } finally {
-      setExporting(null);
+      setExporting(false);
     }
   };
 
@@ -215,7 +131,9 @@ export function VotersPage() {
         </div>
       ),
     },
-    { key: 'ward', header: 'Ward', hideOnMobile: true, sortValue: (v) => v.ward ?? '', render: (v) => <span className="text-on-surface-variant">{v.ward || '—'}</span> },
+    ...(settings.voterGroupLabel
+      ? [{ key: 'ward', header: settings.voterGroupLabel, hideOnMobile: true, sortValue: (v: Voter) => v.ward ?? '', render: (v: Voter) => <span className="text-on-surface-variant">{v.ward || '—'}</span> }]
+      : []),
     {
       key: 'contact',
       header: 'Contact',
@@ -233,7 +151,7 @@ export function VotersPage() {
       sortValue: (v) => v.votingStatus,
       render: (v) => {
         const s = statusOf(v);
-        const note = sentNote(v);
+        const note = sentNote(v, organization.timezone);
         return (
           <div>
             <div className="flex flex-wrap gap-1.5">
@@ -253,11 +171,7 @@ export function VotersPage() {
       align: 'right',
       render: (v) => {
         const items: MenuItem[] = [
-          { label: 'Issue voting link', icon: 'link', hidden: v.votingStatus !== 'NOT_ISSUED', disabled: isLocked || !v.isActive, onSelect: () => issue(v) },
-          { label: v.linkSentAt ? 'Send SMS again' : 'Send SMS', icon: 'send', hidden: v.votingStatus !== 'ISSUED' || !smsAuto, disabled: isLocked || autoSending !== null, onSelect: () => sendSms(v) },
-          { label: 'Open in my SMS', icon: 'sms', hidden: v.votingStatus !== 'ISSUED', disabled: isLocked, onSelect: () => sendOnMySms(v) },
-          { label: 'Copy message with link', icon: 'content_copy', hidden: v.votingStatus !== 'ISSUED', onSelect: () => copyLink(v) },
-          { label: 'Issue new link', icon: 'refresh', hidden: v.votingStatus !== 'ISSUED' && v.votingStatus !== 'REVOKED', disabled: isLocked, onSelect: () => replace(v) },
+          { label: v.linkSentAt ? 'Send link again (new link)' : 'Send voting link', icon: 'send', hidden: !canSend || v.votingStatus === 'VOTED' || !v.isActive, disabled: isLocked, onSelect: () => setSendTo([v]) },
           { label: 'Edit details', icon: 'edit', disabled: isLocked, onSelect: () => setFormVoter(v) },
           { label: v.isActive ? 'Deactivate' : 'Activate', icon: v.isActive ? 'block' : 'check_circle', disabled: isLocked, onSelect: () => toggleActive(v) },
           { label: 'Revoke link', icon: 'link_off', tone: 'danger', hidden: v.votingStatus !== 'ISSUED', disabled: isLocked, onSelect: () => revoke(v) },
@@ -265,33 +179,14 @@ export function VotersPage() {
         ];
         return (
           <div className="flex items-center justify-end gap-1">
-            {v.votingStatus === 'ISSUED' && (
-              <button
-                type="button"
-                disabled={isLocked || autoSending !== null}
-                onClick={() => sendSms(v)}
-                className="hidden sm:inline-flex h-8 px-2.5 rounded-lg text-[0.8125rem] font-medium text-primary hover:bg-primary-soft items-center gap-1 disabled:opacity-40"
-              >
-                {autoSending === v.id ? 'Sending…' : v.linkSentAt ? 'Send again' : 'Send SMS'}
-              </button>
-            )}
-            {v.votingStatus === 'ISSUED' && (
-              <button
-                type="button"
-                onClick={() => copyLink(v)}
-                className="hidden sm:inline-flex h-8 px-2.5 rounded-lg text-[0.8125rem] font-medium text-primary hover:bg-primary-soft items-center gap-1"
-              >
-                Copy message
-              </button>
-            )}
-            {v.votingStatus === 'NOT_ISSUED' && v.isActive && (
+            {canSend && v.isActive && v.votingStatus !== 'VOTED' && (
               <button
                 type="button"
                 disabled={isLocked}
-                onClick={() => issue(v)}
+                onClick={() => setSendTo([v])}
                 className="hidden sm:inline-flex h-8 px-2.5 rounded-lg text-[0.8125rem] font-medium text-primary hover:bg-primary-soft items-center gap-1 disabled:opacity-40"
               >
-                Issue link
+                {v.linkSentAt ? 'Send again' : 'Send link'}
               </button>
             )}
             <ActionMenu label={`Actions for ${v.fullName}`} items={items} />
@@ -310,7 +205,7 @@ export function VotersPage() {
       <PageHeader
         kicker="Electorate"
         title="Voters"
-        description="The voter roll for this election, and each member's private voting link."
+        description="The voter roll for this election. Voting links are sent from Distribution and are never shown to anyone."
         actions={
           <>
             <Button variant="secondary" leftIcon="upload_file" disabled={isLocked} onClick={() => setImportOpen(true)}>
@@ -343,11 +238,8 @@ export function VotersPage() {
         <div className="px-5 sm:px-6 py-4 border-b border-outline-variant flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
           <SearchInput value={search} onChange={setSearch} label="Search voters" placeholder="Name, membership no. or email…" className="w-full sm:max-w-md" />
           <div className="flex gap-2">
-            <Button variant="ghost" size="sm" leftIcon="download" loading={exporting === 'voters'} onClick={() => exportList('voters')}>
+            <Button variant="ghost" size="sm" leftIcon="download" loading={exporting} onClick={exportList}>
               Export CSV
-            </Button>
-            <Button variant="ghost" size="sm" leftIcon="link" loading={exporting === 'links'} onClick={() => exportList('links')}>
-              Download links
             </Button>
           </div>
         </div>
@@ -371,6 +263,7 @@ export function VotersPage() {
 
       <VoterFormModal open={formVoter !== undefined} voter={formVoter} onClose={() => setFormVoter(undefined)} onSuccess={(m) => toast({ title: m, variant: 'success' })} />
       <ImportVotersModal open={importOpen} onClose={() => setImportOpen(false)} />
+      <SendLinksModal open={sendTo !== null} voters={sendTo ?? undefined} onClose={() => setSendTo(null)} />
     </>
   );
 }

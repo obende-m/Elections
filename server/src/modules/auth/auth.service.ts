@@ -9,17 +9,17 @@ function dummyHash(): Promise<string> {
 import { signAccessToken } from '../../lib/jwt';
 import { generateOpaqueToken, hashToken } from '../../lib/tokens';
 import { AppError } from '../../middleware/errorHandler';
+import { getUserProfile, type UserProfile } from '../organizations/org.service';
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
-
-export type AdminRole = 'ADMIN' | 'ELECTION_COMMITTEE' | 'SUPER_ADMIN';
 
 export interface SessionResult {
   accessToken: string;
   refreshToken: string;
   refreshTokenExpiresAt: Date;
-  user: { id: string; email: string; fullName: string; role: AdminRole };
+  /** Identity, platform role and every active organisation membership with its resolved permissions. */
+  user: UserProfile;
 }
 
 async function createSession(userId: string): Promise<{ refreshToken: string; expiresAt: Date }> {
@@ -33,7 +33,7 @@ async function createSession(userId: string): Promise<{ refreshToken: string; ex
 
 export async function login(email: string, password: string): Promise<SessionResult> {
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.isActive || user.role === 'VOTER') {
+  if (!user || !user.isActive) {
     // Still burn an argon2 verification so response time doesn't reveal whether the account exists.
     await verifyPassword(await dummyHash(), password).catch(() => false);
     throw new AppError('Invalid email or password', 401);
@@ -44,15 +44,14 @@ export async function login(email: string, password: string): Promise<SessionRes
     throw new AppError('Invalid email or password', 401);
   }
 
-  const role = user.role as AdminRole;
   const { refreshToken, expiresAt } = await createSession(user.id);
-  const accessToken = signAccessToken({ sub: user.id, role, fullName: user.fullName });
+  const accessToken = signAccessToken({ sub: user.id, fullName: user.fullName });
 
   return {
     accessToken,
     refreshToken,
     refreshTokenExpiresAt: expiresAt,
-    user: { id: user.id, email: user.email, fullName: user.fullName, role },
+    user: await getUserProfile(user.id),
   };
 }
 
@@ -60,39 +59,39 @@ export async function refresh(rawRefreshToken: string): Promise<SessionResult> {
   const tokenHash = hashToken(rawRefreshToken);
   const session = await prisma.session.findUnique({ where: { token: tokenHash }, include: { user: true } });
 
-  if (!session || session.expiresAt < new Date() || !session.user.isActive || session.user.role === 'VOTER') {
+  if (!session || session.expiresAt < new Date() || !session.user.isActive) {
     throw new AppError('Session expired. Please log in again.', 401);
   }
-
-  const role = session.user.role as AdminRole;
 
   // Rotate: invalidate the old session and issue a new one. deleteMany (not delete) so a
   // concurrent duplicate call — two tabs, or React StrictMode's double effect-invocation in dev —
   // racing on the same refresh token doesn't crash on "record already deleted"; it just also rotates.
   await prisma.session.deleteMany({ where: { id: session.id } });
   const { refreshToken, expiresAt } = await createSession(session.userId);
-  const accessToken = signAccessToken({ sub: session.userId, role, fullName: session.user.fullName });
+  const accessToken = signAccessToken({ sub: session.userId, fullName: session.user.fullName });
 
   return {
     accessToken,
     refreshToken,
     refreshTokenExpiresAt: expiresAt,
-    user: { id: session.user.id, email: session.user.email, fullName: session.user.fullName, role },
+    user: await getUserProfile(session.userId),
   };
 }
 
 /** Deletes the session behind the refresh token, if any, and returns who it belonged to (for the audit log). */
-export async function logout(rawRefreshToken: string | undefined): Promise<{ userId: string; role: AdminRole } | null> {
+export async function logout(rawRefreshToken: string | undefined): Promise<{ userId: string; fullName: string } | null> {
   if (!rawRefreshToken) return null;
   const session = await prisma.session.findUnique({ where: { token: hashToken(rawRefreshToken) }, include: { user: true } });
   if (!session) return null;
   await prisma.session.delete({ where: { id: session.id } });
-  return { userId: session.userId, role: session.user.role as AdminRole };
+  return { userId: session.userId, fullName: session.user.fullName };
 }
 
 /** Always resolves without revealing whether the email exists. Returns the raw token only for the caller to deliver (e.g. email); never logged. */
 export async function requestPasswordReset(email: string): Promise<string | null> {
-  const user = await prisma.user.findUnique({ where: { email } });
+  // Case-insensitive, like adding members, invitations and registration: accounts carried over from the
+  // original system may use mixed case.
+  const user = await prisma.user.findFirst({ where: { email: { equals: email.trim(), mode: 'insensitive' } } });
   if (!user || !user.isActive) return null;
 
   const rawToken = generateOpaqueToken(32);

@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { Button, Card, CardHeader, CardTitle, ElectionStatusBadge, ErrorState, Field, Icon, PageHeader, PageSkeleton, useConfirm, useToast } from '../../components/ui';
 import { useCurrentElection, useUpdateElection, useOpenElection, usePauseElection, useResumeElection, useCloseElection, useArchiveElection } from '../../features/elections/useElection';
 import { LockBanner } from '../../features/elections/LockBanner';
-import { useAuth } from '../../features/auth/AuthContext';
-import { canArchiveElection, canManageElection } from '../../features/auth/permissions';
+import { ElectionSettingsCard } from '../../features/elections/ElectionSettingsCard';
+import { useWorkspace } from '../../features/workspace/WorkspaceContext';
 import { isoToLocalInput, localInputToIso, timezoneLabel } from '../../lib/datetime';
 import { cn } from '../../lib/cn';
 import type { ElectionFormValues, ElectionStatus } from '../../features/elections/types';
@@ -22,14 +22,15 @@ const electionSchema = z
   .superRefine((values, ctx) => {
     const start = localInputToIso(values.startTime);
     const end = localInputToIso(values.endTime);
-    if (values.startTime && !start) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['startTime'], message: 'Enter a valid date and time' });
-    if (values.endTime && !end) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'Enter a valid date and time' });
+    if (values.startTime && !start) ctx.addIssue({ code: 'custom', path: ['startTime'], message: 'Enter a valid date and time' });
+    if (values.endTime && !end) ctx.addIssue({ code: 'custom', path: ['endTime'], message: 'Enter a valid date and time' });
     if (start && end && new Date(end).getTime() <= new Date(start).getTime()) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'Voting must close after it opens' });
+      ctx.addIssue({ code: 'custom', path: ['endTime'], message: 'Voting must close after it opens' });
     }
   });
 
-type ElectionFormData = z.infer<typeof electionSchema>;
+type ElectionFormData = z.output<typeof electionSchema>;
+type ElectionFormInput = z.input<typeof electionSchema>;
 
 const LIFECYCLE: { key: ElectionStatus | 'OPEN'; label: string; hint: string }[] = [
   { key: 'DRAFT', label: 'Draft', hint: 'Prepare the ballot and roll' },
@@ -51,9 +52,10 @@ function formatScheduled(iso: string | null) {
 export function SettingsPage() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const { user } = useAuth();
-  const canManage = canManageElection(user?.role);
-  const canArchive = canArchiveElection(user?.role);
+  const { can } = useWorkspace();
+  const canEdit = can('election.edit');
+  const canRunLifecycle = can('election.lifecycle');
+  const canArchive = can('election.archive');
   const { data, isLoading, isError, error, refetch, isFetching } = useCurrentElection();
   const election = data?.election;
 
@@ -71,7 +73,7 @@ export function SettingsPage() {
     watch,
     setValue,
     formState: { errors, isSubmitting, dirtyFields, isDirty },
-  } = useForm<ElectionFormData>({ resolver: zodResolver(electionSchema) });
+  } = useForm<ElectionFormInput, unknown, ElectionFormData>({ resolver: zodResolver(electionSchema) });
 
   useEffect(() => {
     if (election) {
@@ -109,7 +111,7 @@ export function SettingsPage() {
   }
 
   const isLocked = election.isLocked;
-  const fieldsDisabled = isLocked || !canManage;
+  const fieldsDisabled = isLocked || !canEdit;
   const stage = stageIndex(election.status);
   const closeConfirm = {
     title: 'Close the election?',
@@ -123,10 +125,13 @@ export function SettingsPage() {
       <LockBanner election={election} />
       <PageHeader kicker="Administration" title="Election settings" description="Details, schedule and the lifecycle of the current election." />
 
-      {!canManage && (
+      {(!canEdit || !canRunLifecycle) && (
         <div role="note" className="flex items-start gap-3 rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3">
           <Icon name="lock" size={17} className="text-secondary shrink-0 mt-0.5" />
-          <p className="text-[0.875rem] text-on-surface-variant">View only — editing details and schedule, and opening, pausing or closing the election require an Election Committee or Super Admin account, and archiving requires a Super Admin.</p>
+          <p className="text-[0.875rem] text-on-surface-variant">
+            {canEdit ? 'You can edit details and schedule. ' : 'View only for details and schedule. '}
+            Opening, pausing and closing the election is for the electoral committee; archiving and unlocking for the committee chair or the organization owner.
+          </p>
         </div>
       )}
 
@@ -158,7 +163,7 @@ export function SettingsPage() {
             ))}
           </ol>
 
-          {canManage && (
+          {canRunLifecycle && (
             <div className="mt-5 flex flex-wrap gap-2.5">
               {election.status === 'DRAFT' && (
                 <Button leftIcon="lock_open" disabled={isLocked} loading={openElection.isPending} onClick={() => run(() => openElection.mutateAsync(), 'Election opened — voting is live', { title: 'Open voting now?', message: 'Voters with a valid link will be able to cast ballots immediately. Once the first ballot is cast, the ballot can no longer be changed.', confirmLabel: 'Open voting' })}>
@@ -190,7 +195,7 @@ export function SettingsPage() {
                   Archive election
                 </Button>
               )}
-              {election.status === 'CLOSED' && !canArchive && <p className="text-[0.875rem] text-secondary">Only a Super Admin can archive a closed election.</p>}
+              {election.status === 'CLOSED' && !canArchive && <p className="text-[0.875rem] text-secondary">Only the committee chair or the organization owner can archive a closed election.</p>}
               {election.status === 'ARCHIVED' && <p className="text-[0.875rem] text-secondary">This election is archived. Its results are final.</p>}
             </div>
           )}
@@ -270,6 +275,8 @@ export function SettingsPage() {
           </dl>
         </Card>
       </div>
+
+      <ElectionSettingsCard election={election} canEdit={canEdit} />
     </>
   );
 }

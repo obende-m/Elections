@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
 import type { Response } from 'express';
-import { linkStatRows, type ParticipationReport, type AuditReport } from './report.service';
+import { eligibilityRows, linkStatRows, type ParticipationReport, type AuditReport } from './report.service';
 
 /**
  * Hand-drawn PDFs via PDFKit vector primitives — no Chromium/native-canvas dependency, no
@@ -25,19 +25,21 @@ function newDocument(res: Response, filename: string): PDFKit.PDFDocument {
   return doc;
 }
 
-// server/assets/logo-mark.png, resolved the same way from src/ (ts-node) and dist/ (compiled).
-const LOGO_PATH = path.join(__dirname, '..', '..', '..', 'assets', 'logo-mark.png');
 const LOGO_SIZE = 56;
 
-function addHeader(doc: PDFKit.PDFDocument, reportTitle: string, electionTitle: string) {
-  if (fs.existsSync(LOGO_PATH)) {
-    doc.image(LOGO_PATH, doc.page.width - PAGE_MARGIN - LOGO_SIZE, PAGE_MARGIN - 4, { width: LOGO_SIZE, height: LOGO_SIZE });
+function addHeader(doc: PDFKit.PDFDocument, reportTitle: string, electionTitle: string, organizationName: string, logo?: Buffer | null) {
+  if (logo) {
+    try {
+      doc.image(logo, doc.page.width - PAGE_MARGIN - LOGO_SIZE, PAGE_MARGIN - 4, { fit: [LOGO_SIZE, LOGO_SIZE] });
+    } catch {
+      /* unreadable image: header without logo */
+    }
   }
   doc
     .fillColor(INK)
     .font('Helvetica-Bold')
     .fontSize(9)
-    .text('IGARRA DEVELOPMENT ASSOCIATION', PAGE_MARGIN, PAGE_MARGIN, { characterSpacing: 1 });
+    .text(organizationName.toUpperCase(), PAGE_MARGIN, PAGE_MARGIN, { characterSpacing: 1 });
   doc
     .font('Helvetica-Bold')
     .fontSize(20)
@@ -63,7 +65,7 @@ function addHeader(doc: PDFKit.PDFDocument, reportTitle: string, electionTitle: 
   doc.y = PAGE_MARGIN + 96;
 }
 
-function addFooters(doc: PDFKit.PDFDocument) {
+function addFooters(doc: PDFKit.PDFDocument, organizationName: string) {
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
@@ -72,7 +74,7 @@ function addFooters(doc: PDFKit.PDFDocument) {
       .fillColor(SECONDARY)
       .font('Helvetica')
       .fontSize(8)
-      .text('Igarra Development Association (IDA) — Secure Electronic Voting System. Official Electoral Commission record.', PAGE_MARGIN, bottom, {
+      .text(`${organizationName} — Secure Electronic Voting System. Official electoral record.`, PAGE_MARGIN, bottom, {
         width: doc.page.width - PAGE_MARGIN * 2 - 60,
       });
     doc.text(`Page ${i + 1} of ${range.count}`, doc.page.width - PAGE_MARGIN - 60, bottom, { width: 60, align: 'right' });
@@ -109,14 +111,20 @@ function candidateBar(doc: PDFKit.PDFDocument, name: string, voteCount: number, 
   doc.y = barY + 18;
 }
 
-export function renderParticipationPdf(report: ParticipationReport, res: Response) {
+export function renderParticipationPdf(report: ParticipationReport, res: Response, organizationName: string, logo?: Buffer | null) {
   const doc = newDocument(res, 'participation-report.pdf');
-  addHeader(doc, 'Participation Report', report.election.title);
+  addHeader(doc, 'Participation Report', report.election.title, organizationName, logo);
 
   statRow(doc, 'Registered Voters', report.registeredVoters.toLocaleString());
+  for (const [label, value] of eligibilityRows(report)) statRow(doc, label, value.toLocaleString());
   statRow(doc, 'Ballots Cast', report.ballotsCast.toLocaleString());
   statRow(doc, 'Abstained Voters', report.abstainedVoters.toLocaleString());
   statRow(doc, 'Turnout', `${report.turnoutPct}%`);
+
+  if (report.positions.length > 0) {
+    sectionTitle(doc, 'Turnout by Position');
+    for (const p of report.positions) candidateBar(doc, `${p.position} (${p.ballotsWithChoice.toLocaleString()} ballots)`, p.ballotsWithChoice, p.turnoutPct, false);
+  }
 
   sectionTitle(doc, 'Voting Links');
   for (const [label, value] of linkStatRows(report.links)) statRow(doc, label, typeof value === 'number' ? value.toLocaleString() : value);
@@ -132,13 +140,13 @@ export function renderParticipationPdf(report: ParticipationReport, res: Respons
     }
   }
 
-  addFooters(doc);
+  addFooters(doc, organizationName);
   doc.end();
 }
 
-export function renderAuditPdf(report: AuditReport, res: Response) {
+export function renderAuditPdf(report: AuditReport, res: Response, organizationName: string, logo?: Buffer | null) {
   const doc = newDocument(res, 'audit-report.pdf');
-  addHeader(doc, 'Audit Report', `Election ${report.electionId}`);
+  addHeader(doc, 'Audit Report', `Election ${report.electionId}`, organizationName, logo);
 
   if (report.entries.length === 0) {
     doc.fillColor(SECONDARY).font('Helvetica-Oblique').fontSize(10).text('No audit entries in this range.');
@@ -155,6 +163,6 @@ export function renderAuditPdf(report: AuditReport, res: Response) {
     doc.moveDown(0.6);
   }
 
-  addFooters(doc);
+  addFooters(doc, organizationName);
   doc.end();
 }

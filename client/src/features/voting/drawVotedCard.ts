@@ -23,11 +23,21 @@ export interface VotedCardInput {
   name: string | null;
   electionLabel: string;
   date: Date;
+  /** Shown as the card's eyebrow; null shows a neutral word. */
+  organizationName: string | null;
+  /** The date is written in the organisation's time zone. */
+  timeZone: string;
+  /** The organisation's logo for the crest; without one, a neutral check mark is drawn. */
+  logoUrl?: string | null;
 }
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
+function loadImage(src: string | null | undefined): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
+    if (!src) return resolve(null);
     const img = new Image();
+    // Without CORS the image would taint the canvas and the card could not be saved; with this set, a
+    // logo served without CORS simply fails to load and the neutral mark is drawn instead.
+    img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
@@ -93,7 +103,7 @@ function check(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number,
 }
 
 export async function drawVotedCard(input: VotedCardInput): Promise<Blob> {
-  const [logo] = await Promise.all([loadImage('/logo-mark.png'), ensureFonts()]);
+  const [logo] = await Promise.all([loadImage(input.logoUrl), ensureFonts()]);
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -142,13 +152,15 @@ export async function drawVotedCard(input: VotedCardInput): Promise<Blob> {
     ctx.clip();
     ctx.drawImage(logo, W / 2 - 114, 270 - 114, 228, 228);
     ctx.restore();
+  } else {
+    check(ctx, W / 2, 270, 112, C.tealTop, C.gold);
   }
 
   // Eyebrow.
   spaced(ctx, 7);
   ctx.font = `600 25px ${SANS}`;
   ctx.fillStyle = C.gold;
-  ctx.fillText('IGARRA DEVELOPMENT ASSOCIATION', W / 2 + 3.5, 462);
+  ctx.fillText((input.organizationName ?? 'Election').toUpperCase().slice(0, 48), W / 2 + 3.5, 462);
   spaced(ctx, 0);
 
   // Headline: "I have voted." with "voted." in gold.
@@ -180,7 +192,7 @@ export async function drawVotedCard(input: VotedCardInput): Promise<Blob> {
   let y = 800 + (titleLines.length - 1) * (titleSize + 10);
 
   // Name badge (cream pill with a check), or a generic member badge.
-  const label = input.name?.trim() || 'Proud IDA member';
+  const label = input.name?.trim() || 'Proud member';
   y += 70;
   const nameSize = fit(ctx, label, (s) => `600 ${s}px ${SANS}`, 40, 26, 720);
   const textW = ctx.measureText(label).width;
@@ -201,7 +213,7 @@ export async function drawVotedCard(input: VotedCardInput): Promise<Blob> {
   // Date.
   ctx.font = `400 28px ${SANS}`;
   ctx.fillStyle = 'rgba(251, 246, 233, 0.62)';
-  const date = input.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
+  const date = input.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: input.timeZone });
   ctx.fillText(date, W / 2, y + pillH + 58);
 
   // Call to action.

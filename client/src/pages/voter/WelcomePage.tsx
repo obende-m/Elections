@@ -5,7 +5,7 @@ import { useVotingSession } from '../../features/voting/VotingSessionContext';
 
 const HOW_IT_WORKS = [
   { n: '01', title: 'Open your personal link', body: 'The Electoral Committee sends every eligible member a private voting link. It works once, only for you.' },
-  { n: '02', title: 'Confirm it is you', body: 'Check the name and membership number on screen before you continue.' },
+  { n: '02', title: 'Confirm it is you', body: 'Check your name and member details on screen before you continue.' },
   { n: '03', title: 'Mark your ballot', body: 'One contest at a time. You may choose, change your mind, or leave a contest blank.' },
   { n: '04', title: 'Review and cast', body: 'Check every choice on one page, then cast. You receive a reference number as your receipt.' },
 ];
@@ -17,19 +17,20 @@ const HOW_IT_WORKS = [
 export function WelcomePage() {
   const { session, ballot } = useVotingSession();
   const year = ballot?.election.year;
+  const orgName = ballot?.organization?.name ?? session?.organization?.name ?? null;
 
   return (
     <VoterShell width="lg">
       <section className="animate-rise grid gap-10 lg:grid-cols-[1.2fr_1fr] lg:gap-16 items-end pt-2 sm:pt-6">
         <div>
-          <p className="eyebrow mb-5">Igarra Development Association · {year ? `${year} ` : ''}General Election</p>
+          <p className="eyebrow mb-5">{orgName ? `${orgName} · ` : ''}{ballot?.election.title ?? session?.election?.title ?? (year ? `${year} election` : 'Secure online voting')}</p>
           <h1 className="font-serif text-display text-on-background">
             Every member,
             <br />
             <span className="italic font-normal text-primary">one voice.</span>
           </h1>
           <p className="mt-6 text-body-lg text-on-surface-variant max-w-lg">
-            The official, secure way to vote for the officers of the Igarra Development Association — from your phone, in a few minutes.
+            {orgName ? `The official, secure way to vote in ${orgName}’s election` : 'The official, secure way to vote in your organization’s election'} — from your phone, in a few minutes.
           </p>
 
           <div className="mt-9 flex flex-col sm:flex-row gap-3">
@@ -101,7 +102,7 @@ export function WelcomePage() {
       <section className="mt-16 grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-outline-variant bg-surface-container-lowest p-6">
           <p className="eyebrow mb-2">Lost your link?</p>
-          <p className="text-body-md text-on-surface-variant">Contact the IDA Electoral Committee. They can cancel the old link and send you a new one.</p>
+          <p className="text-body-md text-on-surface-variant">Contact {orgName ? `the ${orgName} electoral committee` : 'your electoral committee'}. They can cancel the old link and send you a new one.</p>
         </div>
         <div className="rounded-xl border border-outline-variant bg-surface-container-lowest p-6">
           <p className="eyebrow mb-2">Keep it private</p>

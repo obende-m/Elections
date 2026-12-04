@@ -2,13 +2,15 @@ import type { Request, Response } from 'express';
 import * as authService from './auth.service';
 import { writeAuditLog } from '../../lib/audit';
 import { AppError } from '../../middleware/errorHandler';
+import { getUserProfile } from '../organizations/org.service';
+import { emailAvailable, passwordResetEmail, sendAccountEmail } from '../../lib/accountEmail';
 import type { ForgotPasswordInput, LoginInput, ResetPasswordInput } from './auth.validation';
 
 const REFRESH_COOKIE_NAME = 'ida_refresh_token';
 const isProduction = process.env.NODE_ENV === 'production';
 
 // Defaults to 'strict', correct when frontend/backend share a site (same host, or same registrable
-// domain via subdomains — e.g. app.igarra-da.org + api.igarra-da.org). Set COOKIE_SAME_SITE=none in
+// domain via subdomains — e.g. app.example.org + api.example.org). Set COOKIE_SAME_SITE=none in
 // Render's env vars when deploying to default *.vercel.app/*.onrender.com domains, since those are
 // cross-site and a Strict cookie would simply never be sent — see requireTrustedOrigin (compensates
 // for the CSRF protection Strict was otherwise providing) in middleware/csrfOrigin.ts.
@@ -38,10 +40,11 @@ export async function login(req: Request, res: Response) {
   try {
     const session = await authService.login(email, password);
     setRefreshCookie(res, session.refreshToken, session.refreshTokenExpiresAt);
+    // Sign-in is a platform-level event: it belongs to no single organisation.
     await writeAuditLog({
       action: 'ADMIN_LOGIN',
       actorId: session.user.id,
-      actorRole: session.user.role,
+      actorRole: session.user.platformRole ?? 'USER',
       actorName: session.user.fullName,
       req,
     });
@@ -66,9 +69,14 @@ export async function logout(req: Request, res: Response) {
   const identity = await authService.logout(token);
   clearRefreshCookie(res);
   if (identity) {
-    await writeAuditLog({ action: 'ADMIN_LOGOUT', actorId: identity.userId, actorRole: identity.role, req });
+    await writeAuditLog({ action: 'ADMIN_LOGOUT', actorId: identity.userId, actorRole: 'USER', actorName: identity.fullName, req });
   }
   res.status(204).send();
+}
+
+/** The signed-in person's profile: platform role and every active organisation membership. */
+export async function me(req: Request, res: Response) {
+  res.json({ user: await getUserProfile(req.user!.sub) });
 }
 
 export async function forgotPassword(req: Request, res: Response) {
@@ -77,8 +85,16 @@ export async function forgotPassword(req: Request, res: Response) {
 
   if (rawToken) {
     await writeAuditLog({ action: 'ADMIN_PASSWORD_RESET_REQUESTED', actorName: email, metadata: { email }, req });
-    // Delivery (email/SMS) is an integration detail for a later module; for now the token is
-    // returned only in non-production so the reset flow is testable end-to-end without it.
+    // The response is the same whether or not delivery works, and the send is not awaited, so neither
+    // the answer nor its timing reveals whether the account exists. A failure is recorded (without the
+    // link) for the platform team to see.
+    if (emailAvailable()) {
+      void sendAccountEmail(email.trim(), passwordResetEmail({ token: rawToken, minutes: 60 })).catch(() =>
+        writeAuditLog({ action: 'PASSWORD_RESET_EMAIL_FAILED', actorName: email, metadata: { email } }).catch(() => undefined)
+      );
+    } else {
+      await writeAuditLog({ action: 'PASSWORD_RESET_EMAIL_FAILED', actorName: email, metadata: { email, reason: 'EMAIL_NOT_CONFIGURED' }, req });
+    }
   }
 
   const devToken = !isProduction && rawToken ? { devToken: rawToken } : {};

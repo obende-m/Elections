@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Icon, Modal, useToast } from '../../components/ui';
 import { VoterShell } from '../../components/voter/VoterChrome';
-import { useVotingSession } from '../../features/voting/VotingSessionContext';
+import { currentGrant, useVotingSession } from '../../features/voting/VotingSessionContext';
 import { votingApi } from '../../features/voting/votingApi';
 import { ApiError } from '../../lib/apiClient';
 import { useSlowHint } from '../../lib/useSlowHint';
@@ -15,7 +15,7 @@ import { VotingLinkRequiredNotice } from './VotingLinkRequiredNotice';
 export function ReviewPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { session, ballot, selections, setReferenceNumber, clearSession } = useVotingSession();
+  const { session, ballot, selections, setReferenceNumber, clearSession, ballotGrant } = useVotingSession();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const slow = useSlowHint(submitting, 8000);
@@ -27,10 +27,15 @@ export function ReviewPage() {
   const castVote = async () => {
     setSubmitting(true);
     try {
-      const result = await votingApi.castVote(session.token, selections);
+      const result = await votingApi.castVote(session.token, selections, currentGrant(ballotGrant));
       setReferenceNumber(result.referenceNumber);
       navigate('/vote/success', { replace: true });
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'OTP_REQUIRED') {
+        toast({ title: 'Please verify your phone again', description: 'Your verification expired. Your choices are kept.', variant: 'error' });
+        navigate('/vote/otp', { state: { returnTo: '/vote/review' } });
+        return;
+      }
       const isNetwork = err instanceof ApiError && err.status === 0;
       const message = err instanceof ApiError ? err.message : 'Please try again in a moment.';
       toast({
@@ -97,6 +102,7 @@ export function ReviewPage() {
           <Icon name="info" size={18} className="text-secondary mt-0.5 shrink-0" />
           <p className="text-[0.875rem] text-on-surface-variant">
             When you cast your vote it is recorded permanently and your link stops working. You cannot change your vote afterwards.
+            {ballot?.election.ballotSecrecy === 'SECRET' && ' This is a secret ballot: your choices are stored without your name, and nobody can see how you voted.'}
           </p>
         </div>
 

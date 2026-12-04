@@ -3,6 +3,9 @@ import { prisma } from '../../lib/prisma';
 import { redactActorName } from '../../lib/audit';
 import type { AuditLogQuery } from './audit.validation';
 
+/** Exactly one of the two: an election's trail, or a whole organisation's trail. */
+export type AuditScope = { electionId: string } | { organizationId: string };
+
 export interface AuditLogEntryView {
   id: string;
   timestamp: string;
@@ -21,9 +24,9 @@ export interface AuditLogEntryView {
  * against action/targetType, or an admin-tier actorName): matching-but-redacted would still leak
  * "this name exists in the log" as an oracle for whether a specific person voted.
  */
-export async function listAuditLog(electionId: string, query: AuditLogQuery) {
+export async function listAuditLog(scope: AuditScope, query: AuditLogQuery) {
   const where: Prisma.AuditLogWhereInput = {
-    electionId,
+    ...scope,
     ...(query.action ? { action: query.action } : {}),
     ...(query.from || query.to
       ? { timestamp: { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) } }
@@ -63,10 +66,10 @@ export async function listAuditLog(electionId: string, query: AuditLogQuery) {
   return { entries, total, page: query.page, pageSize: query.pageSize };
 }
 
-/** Distinct action types recorded for this election so far — backs the filter dropdown. */
-export async function listDistinctActions(electionId: string): Promise<string[]> {
+/** Distinct action types recorded in this scope so far — backs the filter dropdown. */
+export async function listDistinctActions(scope: AuditScope): Promise<string[]> {
   const rows = await prisma.auditLog.findMany({
-    where: { electionId },
+    where: scope,
     select: { action: true },
     distinct: ['action'],
     orderBy: { action: 'asc' },

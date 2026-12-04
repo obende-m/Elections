@@ -2,6 +2,7 @@ import { prisma } from '../../lib/prisma';
 import { AppError } from '../../middleware/errorHandler';
 import { writeAuditLog } from '../../lib/audit';
 import { assertElectionNotLocked } from '../../lib/electionLock';
+import { organizationIdOfElection } from '../../lib/organization';
 import { assertBallotStructureEditable, assertNoVotesForPosition } from '../../lib/voteIntegrity';
 import type { Actor } from '../../lib/actor';
 import type { CreatePositionInput, UpdatePositionInput } from './position.validation';
@@ -25,11 +26,13 @@ export async function createPosition(electionId: string, input: CreatePositionIn
   await assertBallotStructureEditable(electionId);
 
   const displayOrder = input.displayOrder ?? (await prisma.position.count({ where: { electionId } }));
+  const organizationId = await organizationIdOfElection(electionId);
 
   const position = await prisma.$transaction(async (tx) => {
     const created = await tx.position.create({
       data: {
         electionId,
+        organizationId,
         title: input.title,
         description: input.description || undefined,
         maxSelections: input.maxSelections,

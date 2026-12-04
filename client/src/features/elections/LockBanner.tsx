@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Icon, useToast } from '../../components/ui';
-import { useAuth } from '../auth/AuthContext';
+import { useWorkspace } from '../workspace/WorkspaceContext';
 import { useUnlockElection } from './useElection';
 import { LockReasonModal } from './LockReasonModal';
 import type { Election } from './types';
@@ -11,13 +11,13 @@ export interface LockBannerProps {
 
 /** Shown wherever a locked election would otherwise let an admin change something. */
 export function LockBanner({ election }: LockBannerProps) {
-  const { user } = useAuth();
+  const { can } = useWorkspace();
   const { toast } = useToast();
   const [modalOpen, setModalOpen] = useState(false);
   const unlockElection = useUnlockElection();
 
   if (!election.isLocked) return null;
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const canUnlock = can('election.unlock');
 
   const handleUnlock = async (reason: string) => {
     await unlockElection.mutateAsync(reason);
@@ -41,7 +41,7 @@ export function LockBanner({ election }: LockBannerProps) {
             </p>
           </div>
         </div>
-        {isSuperAdmin && (
+        {canUnlock && (
           <Button variant="secondary" size="sm" leftIcon="lock_open" className="shrink-0" onClick={() => setModalOpen(true)}>
             Unlock
           </Button>

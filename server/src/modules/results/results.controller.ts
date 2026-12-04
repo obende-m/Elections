@@ -1,17 +1,16 @@
 import type { Request, Response } from 'express';
-import { getCurrentElection } from '../../lib/election';
 import { actorFromRequest } from '../../lib/actor';
 import { writeAuditLog } from '../../lib/audit';
 import * as analyticsService from '../analytics/analytics.service';
 
 export async function get(req: Request, res: Response) {
-  const election = await getCurrentElection();
+  const election = req.election!;
   const analytics = await analyticsService.getElectionAnalytics(election.id);
   res.json(analytics);
 }
 
 export async function reconcile(req: Request, res: Response) {
-  const election = await getCurrentElection();
+  const election = req.election!;
   const actor = actorFromRequest(req);
 
   await analyticsService.reconcileTallies(election.id);

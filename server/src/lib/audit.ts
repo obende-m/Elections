@@ -1,16 +1,22 @@
 import type { Request } from 'express';
 import { prisma } from './prisma';
-import type { Role, Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 
 export interface AuditLogEntry {
   action: string;
   actorId?: string;
-  actorRole?: Role;
+  /** An OrgRole, a PlatformRole, or 'VOTER'. */
+  actorRole?: string;
   actorName?: string;
   targetType?: string;
   targetId?: string;
   metadata?: Prisma.InputJsonValue;
   electionId?: string;
+  /**
+   * Organisation the event belongs to. Defaults to the organisation resolved for the request. When
+   * electionId is set the database trigger overrides it with the election's organisation anyway.
+   */
+  organizationId?: string;
   req?: Request;
 }
 
@@ -18,8 +24,8 @@ export interface AuditLogEntry {
 export async function writeAuditLog(entry: AuditLogEntry): Promise<void> {
   const ipAddress = entry.req?.ip;
   const userAgent = entry.req?.get('user-agent');
-  // Every admin-tier role (not VOTER, which has no User row) links back to the User table.
-  const isAdminTier = entry.actorRole !== undefined && entry.actorRole !== 'VOTER';
+  // Every signed-in actor (not a voter, who has no User row) links back to the User table.
+  const isUserActor = entry.actorId !== undefined && entry.actorRole !== undefined && entry.actorRole !== 'VOTER';
 
   await prisma.auditLog.create({
     data: {
@@ -31,9 +37,10 @@ export async function writeAuditLog(entry: AuditLogEntry): Promise<void> {
       targetId: entry.targetId,
       metadata: entry.metadata,
       electionId: entry.electionId,
+      organizationId: entry.organizationId ?? entry.req?.organization?.id,
       ipAddress,
       userAgent,
-      userId: isAdminTier ? entry.actorId : undefined,
+      userId: isUserActor ? entry.actorId : undefined,
     },
   });
 }
@@ -44,6 +51,6 @@ export async function writeAuditLog(entry: AuditLogEntry): Promise<void> {
  * recentActivity, report.service.ts's audit report, audit.service.ts's viewer) must redact the
  * actor's name whenever the action was performed by a voter rather than an admin.
  */
-export function redactActorName(actorName: string | null, actorRole: Role | null): string | null {
+export function redactActorName(actorName: string | null, actorRole: string | null): string | null {
   return actorRole === 'VOTER' ? null : actorName;
 }

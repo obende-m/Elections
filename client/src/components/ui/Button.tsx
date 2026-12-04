@@ -23,7 +23,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   ink: 'bg-on-background text-on-primary hover:bg-[#2a2f31]',
   secondary:
     'bg-surface-container-lowest text-on-background border border-outline-variant hover:border-outline hover:bg-surface-bright',
-  // The final, irreversible ballot action keeps IDA brass so it reads as "the" moment.
+  // The final, irreversible ballot action keeps the brass accent so it reads as "the" moment.
   gold: 'bg-primary-container text-on-primary-container font-semibold hover:brightness-[0.96] shadow-[inset_0_-1px_0_rgb(0_0_0/0.12)]',
   danger: 'bg-error text-on-error hover:brightness-95',
   ghost: 'bg-transparent text-on-surface-variant hover:bg-surface-container-low hover:text-on-background',

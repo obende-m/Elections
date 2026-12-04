@@ -1,4 +1,5 @@
 import twilio from 'twilio';
+import { formatInZone } from './locale';
 
 /**
  * Automatic WhatsApp sending through Twilio. Server-only: credentials come from env vars (set on
@@ -46,7 +47,7 @@ export function getWhatsappConfig(env: NodeJS.ProcessEnv = process.env): Whatsap
     apiKeySecret: TWILIO_API_KEY_SECRET,
     from,
     contentSid: envValue(env.TWILIO_INVITE_CONTENT_SID),
-    statusCallback: env.PUBLIC_SERVER_URL ? `${env.PUBLIC_SERVER_URL.replace(/\/$/, '')}/api/twilio/status` : undefined,
+    statusCallback: env.PUBLIC_SERVER_URL ? `${env.PUBLIC_SERVER_URL.replace(/\/$/, '')}/api/webhooks/twilio/status` : undefined,
   };
 }
 
@@ -82,6 +83,14 @@ export interface InviteDetails {
   endTime: Date | null;
   rawToken: string;
   votingLink: string;
+  /** The organisation sending the invite, e.g. "Hillside Secondary School". */
+  organizationName: string;
+  /** Short code for one-segment SMS (the election's receipt prefix, e.g. "HSS"). */
+  shortName: string;
+  /** The organisation's time zone: closing times are shown in it. */
+  timeZone: string;
+  /** A reminder replaces any earlier link (D-007), so its wording says so. Defaults to INVITE. */
+  kind?: 'INVITE' | 'REMINDER';
 }
 
 /** Template variables must be single-line; WhatsApp rejects newlines/tabs and long runs of spaces in them. */
@@ -89,10 +98,10 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-export function formatCloses(endTime: Date | null): string | null {
+export function formatCloses(endTime: Date | null, timeZone: string): string | null {
   if (!endTime || Number.isNaN(endTime.getTime())) return null;
-  // The server runs in UTC on Render; voters are in Nigeria, so always show Lagos time.
-  return endTime.toLocaleString('en-NG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Lagos' });
+  // The server runs in UTC on Render; voters see the organisation's own local time.
+  return formatInZone(endTime, timeZone, { dateStyle: 'full', timeStyle: 'short' });
 }
 
 /**
@@ -105,8 +114,8 @@ export function formatCloses(endTime: Date | null): string | null {
 export function inviteTemplateVariables(d: InviteDetails): Record<string, string> {
   return {
     '1': oneLine(d.fullName.trim().split(/\s+/)[0] || 'Member'),
-    '2': oneLine(d.electionTitle || 'IDA election'),
-    '3': oneLine(formatCloses(d.endTime) ?? 'at the time announced by the committee'),
+    '2': oneLine(d.electionTitle || `${d.organizationName} election`),
+    '3': oneLine(formatCloses(d.endTime, d.timeZone) ?? 'at the time announced by the committee'),
     '4': d.rawToken,
   };
 }
@@ -114,11 +123,13 @@ export function inviteTemplateVariables(d: InviteDetails): Record<string, string
 /** Plain-text invite for Sandbox testing; mirrors the client's buildInviteMessage(). */
 export function inviteSandboxText(d: InviteDetails): string {
   const firstName = d.fullName.trim().split(/\s+/)[0] || 'Member';
-  const closes = formatCloses(d.endTime);
+  const closes = formatCloses(d.endTime, d.timeZone);
   return [
     `Dear ${firstName},`,
     '',
-    `You are invited to vote in the ${d.electionTitle || 'IDA election'}.`,
+    d.kind === 'REMINDER'
+      ? `Reminder: you have not yet voted in the ${d.electionTitle || `${d.organizationName} election`}. This new link replaces any earlier one.`
+      : `You are invited to vote in the ${d.electionTitle || `${d.organizationName} election`}.`,
     '',
     'Below is your personal voting link:',
     '',
@@ -128,7 +139,7 @@ export function inviteSandboxText(d: InviteDetails): string {
     ...(closes ? ['', `Voting closes: ${closes}.`] : []),
     '',
     'Thank you.',
-    'IDA Electoral Committee',
+    `${d.organizationName} Electoral Committee`,
   ].join('\n');
 }
 

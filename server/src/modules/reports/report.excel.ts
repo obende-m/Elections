@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { linkStatRows, type ElectionSummaryReport, type PositionResultsReport, type ParticipationReport, type AuditReport } from './report.service';
+import { eligibilityRows, linkStatRows, positionTurnoutRows, type PositionTurnoutRow, type ElectionSummaryReport, type PositionResultsReport, type ParticipationReport, type AuditReport } from './report.service';
 
 const HEADER_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1C1B1B' } };
 const HEADER_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -37,6 +37,22 @@ function addPositionSheet(workbook: ExcelJS.Workbook, position: PositionResultsR
   }
   sheet.addRow({});
   sheet.addRow({ name: 'Abstentions', voteCount: position.abstentions });
+  if (position.ballotsWithChoice !== undefined) {
+    sheet.addRow({ name: 'Ballots with a choice', voteCount: position.ballotsWithChoice });
+    sheet.addRow({ name: 'Position turnout', pct: `${position.turnoutPct ?? 0}%` });
+  }
+}
+
+function addPositionTurnoutSheet(workbook: ExcelJS.Workbook, rows: PositionTurnoutRow[]) {
+  const sheet = workbook.addWorksheet('Turnout by Position');
+  sheet.columns = [
+    { header: 'Position', key: 'position', width: 32 },
+    { header: 'Ballots with a choice', key: 'ballotsWithChoice', width: 22 },
+    { header: 'Abstentions', key: 'abstentions', width: 14 },
+    { header: 'Position turnout %', key: 'turnoutPct', width: 20 },
+  ];
+  styleHeaderRow(sheet.getRow(1));
+  for (const r of rows) sheet.addRow(r);
 }
 
 export async function renderElectionSummaryExcel(report: ElectionSummaryReport): Promise<Buffer> {
@@ -46,12 +62,14 @@ export async function renderElectionSummaryExcel(report: ElectionSummaryReport):
     ['Status', report.analytics.election.status],
     ['Duration', report.durationLabel],
     ['Registered Voters', report.analytics.registeredVoters],
+    ...eligibilityRows(report.analytics),
     ['Ballots Cast', report.analytics.ballotsCast],
     ['Abstained Voters', report.analytics.abstainedVoters],
     ['Turnout %', report.analytics.turnoutPct],
     ...linkStatRows(report.analytics.links),
     ['Certification', report.certificationLabel ?? 'Not yet certified'],
   ]);
+  addPositionTurnoutSheet(workbook, positionTurnoutRows(report.analytics.positions));
   for (const position of report.analytics.positions) addPositionSheet(workbook, position);
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
@@ -67,11 +85,13 @@ export async function renderParticipationExcel(report: ParticipationReport): Pro
   addStatsSheet(workbook, 'Participation', [
     ['Election', report.election.title],
     ['Registered Voters', report.registeredVoters],
+    ...eligibilityRows(report),
     ['Ballots Cast', report.ballotsCast],
     ['Abstained Voters', report.abstainedVoters],
     ['Turnout %', report.turnoutPct],
     ...linkStatRows(report.links),
   ]);
+  addPositionTurnoutSheet(workbook, report.positions);
   const sheet = workbook.addWorksheet('Hourly Timeline');
   sheet.columns = [
     { header: 'Hour', key: 'hour', width: 24 },

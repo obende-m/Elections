@@ -5,6 +5,8 @@ import {
   Link2, Link2Off, ListChecks, Lock, LockKeyhole, LogOut, Mail, Menu, MessageCircle, MessageSquareText, MoreHorizontal, Pencil, Percent, Plus, PlusCircle,
   Printer, RefreshCw, Scale, ScrollText, Search, Send, Settings, Shield, Share2, ShieldAlert, ShieldCheck, Siren, SlidersHorizontal,
   Sparkles, Timer, Trash2, Unlock, Upload, User, UserCog, UserPlus, UserRound, UserSearch, Users, Vote, WifiOff, X,
+  Activity, Building, Building2, CalendarX, CircleCheckBig, ClipboardList, Hourglass, IdCard, LogIn, MailCheck, MailPlus, Megaphone,
+  Receipt, Save, ShieldEllipsis, UserMinus, UsersRound, XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -33,6 +35,11 @@ const ICONS: Record<string, LucideIcon> = {
   error: AlertCircle, warning: AlertTriangle, info: Info, emergency: Siren, report: ShieldAlert, block: CircleSlash,
   timer: Timer, schedule: Clock, event: Calendar, wifi_off: WifiOff, balance: Scale, percent: Percent,
   speed: Gauge, receipt: ScrollText, table: FileSpreadsheet, radio: CircleDot, spark: Sparkles,
+  // organisations, platform and account
+  domain: Building2, apartment: Building2, add_business: Building2, domain_disabled: Building, admin_panel_settings: ShieldEllipsis,
+  monitoring: Activity, login: LogIn, badge: IdCard, person_remove: UserMinus, upload: Upload, hourglass_top: Hourglass,
+  task_alt: CircleCheckBig, cancel: XCircle, ballot: ClipboardList, receipt_long: Receipt, save: Save, audience: UsersRound,
+  forward_to_inbox: MailPlus, mark_email_read: MailCheck, event_busy: CalendarX, campaign: Megaphone,
 };
 
 export interface IconProps {

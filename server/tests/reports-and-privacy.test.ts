@@ -1,70 +1,46 @@
 /** Every report/export type renders on real data, and voter identity never leaks outside the Vote Records module. */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-
-process.env.NODE_ENV = 'test';
-process.env.JWT_SECRET ??= 'test-secret';
-process.env.TOKEN_ENCRYPTION_KEY ??= 'a'.repeat(64);
-process.env.CLIENT_URL = 'http://localhost:5173';
-process.env.VOTING_LINK_BASE_URL = 'http://localhost:5173';
-
-const dbName = (process.env.DATABASE_URL ?? '').split('?')[0].split('/').pop() ?? '';
-if (!dbName.endsWith('_test')) throw new Error(`Refusing to run against database "${dbName}" - its name must end in "_test".`);
-
-import app from '../src/app';
-import { prisma } from '../src/lib/prisma';
-import { hashPassword } from '../src/lib/password';
+import { prisma, startServer, makeOrg, makeMember, E } from './helpers';
 import * as voterService from '../src/modules/voters/voter.service';
 import * as votingService from '../src/modules/voting/voting.service';
 
-const PASSWORD = 'correct-horse-battery-staple';
 const SECRET_NAME = 'Zyxwvut Qwertyuiop'; // a voter name that must never appear in any report
 let server: Server;
 let base: string;
 let adminToken: string;
 let committeeToken: string;
 let electionId: string;
+let prefix: string;
 
+/** All report/results/audit/voter paths are relative to this test's election. */
 async function api(path: string, token?: string) {
-  return fetch(`${base}/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-}
-
-async function login(email: string): Promise<string> {
-  const res = await fetch(`${base}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
-  });
-  return ((await res.json()) as { accessToken: string }).accessToken;
+  return fetch(`${base}/api${prefix}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 }
 
 before(async () => {
-  server = app.listen(0);
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const hash = await hashPassword(PASSWORD);
-  const stamp = Date.now();
-  const admin = await prisma.user.create({ data: { email: `rep-admin-${stamp}@example.test`, fullName: 'Rep Admin', role: 'ADMIN', passwordHash: hash } });
-  await prisma.user.create({ data: { email: `rep-committee-${stamp}@example.test`, fullName: 'Rep Committee', role: 'ELECTION_COMMITTEE', passwordHash: hash } });
-  adminToken = await login(`rep-admin-${stamp}@example.test`);
-  committeeToken = await login(`rep-committee-${stamp}@example.test`);
+  ({ server, base } = await startServer());
+  const org = await makeOrg();
+  const admin = await makeMember(org.id, 'ELECTION_OFFICER', 'Rep Admin');
+  adminToken = admin.token;
+  committeeToken = (await makeMember(org.id, 'COMMITTEE_MEMBER', 'Rep Committee')).token;
 
-  // Created last, so it is the "current" election.
-  const election = await prisma.election.create({ data: { title: 'Report election', year: 2026, status: 'ACTIVE' } });
+  const election = await prisma.election.create({ data: { organizationId: org.id, title: 'Report election', year: 2026, status: 'ACTIVE' } });
   electionId = election.id;
-  const position = await prisma.position.create({ data: { electionId, title: 'President', maxSelections: 1 } });
+  prefix = E(election);
+  const position = await prisma.position.create({ data: { electionId, organizationId: election.organizationId, title: 'President', maxSelections: 1 } });
   await prisma.positionTally.create({ data: { electionId, positionId: position.id } });
   const candidates = [];
   for (const name of ['Alice', 'Bob']) {
-    const c = await prisma.candidate.create({ data: { electionId, positionId: position.id, name } });
+    const c = await prisma.candidate.create({ data: { electionId, organizationId: election.organizationId, positionId: position.id, name } });
     await prisma.candidateTally.create({ data: { electionId, candidateId: c.id, positionId: position.id } });
     candidates.push(c);
   }
-  const actor = { id: admin.id, fullName: 'Rep Admin', role: 'ADMIN' as const };
+  const actor = { id: admin.user.id, fullName: 'Rep Admin', role: 'ELECTION_OFFICER' };
   for (let i = 0; i < 5; i++) {
     const voter = await prisma.voter.create({
-      data: { electionId, membershipNumber: `R-${i}`, fullName: i === 0 ? SECRET_NAME : `Reporter ${i}` },
+      data: { electionId, organizationId: election.organizationId, membershipNumber: `R-${i}`, fullName: i === 0 ? SECRET_NAME : `Reporter ${i}` },
     });
     const { votingLink } = await voterService.issueToken(electionId, voter.id, actor);
     await votingService.castVote(votingLink.split('/vote/')[1], {

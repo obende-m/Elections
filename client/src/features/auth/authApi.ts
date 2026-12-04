@@ -1,5 +1,5 @@
 import { apiRequest } from '../../lib/apiClient';
-import type { LoginPayload, LoginResponse } from './types';
+import type { AuthUser, LoginPayload, LoginResponse } from './types';
 
 // Refresh tokens rotate server-side on every use, so two concurrent calls (React StrictMode's
 // double effect-invocation in dev, or just two tabs restoring a session at once) must never both
@@ -20,6 +20,7 @@ export const authApi = {
   login: (payload: LoginPayload) => apiRequest<LoginResponse>('/auth/login', { method: 'POST', body: payload }),
   logout: () => apiRequest<void>('/auth/logout', { method: 'POST' }),
   refresh,
+  me: () => apiRequest<{ user: AuthUser }>('/auth/me'),
   forgotPassword: (email: string) => apiRequest<void>('/auth/forgot-password', { method: 'POST', body: { email } }),
   resetPassword: (token: string, password: string) =>
     apiRequest<void>('/auth/reset-password', { method: 'POST', body: { token, password } }),

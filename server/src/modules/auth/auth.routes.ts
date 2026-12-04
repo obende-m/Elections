@@ -5,6 +5,7 @@ import { validateBody } from '../../middleware/validate';
 import { loginLimiter, passwordResetLimiter } from '../../middleware/rateLimiter';
 import { requireTrustedOrigin } from '../../middleware/csrfOrigin';
 import { asyncHandler } from '../../lib/asyncHandler';
+import { requireAuth } from '../../middleware/auth.middleware';
 
 const router = Router();
 
@@ -13,6 +14,7 @@ router.post('/login', loginLimiter, validateBody(loginSchema), asyncHandler(auth
 // explicitly know — requireTrustedOrigin is the compensating CSRF control (see csrfOrigin.ts).
 router.post('/refresh', requireTrustedOrigin, asyncHandler(authController.refresh));
 router.post('/logout', requireTrustedOrigin, asyncHandler(authController.logout));
+router.get('/me', requireAuth, asyncHandler(authController.me));
 router.post(
   '/forgot-password',
   passwordResetLimiter,

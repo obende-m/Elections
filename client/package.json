@@ -1,5 +1,5 @@
 {
-  "name": "client",
+  "name": "election-platform-client",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.3.4",
+    "@hookform/resolvers": "^5.9.2",
     "@tanstack/react-query": "^5.28.4",
     "clsx": "^2.1.1",
     "lucide-react": "^1.65.0",
@@ -17,7 +17,7 @@
     "react-dom": "^19.0.0",
     "react-hook-form": "^7.51.1",
     "react-router-dom": "^6.28.0",
-    "zod": "^3.22.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

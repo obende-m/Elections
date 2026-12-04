@@ -1,11 +1,7 @@
-import type { UserRole } from './types';
-
-/** Roles the server allows to open/pause/resume/close/lock an election and edit its details & schedule. */
-export function canManageElection(role: UserRole | undefined | null): boolean {
-  return role === 'ELECTION_COMMITTEE' || role === 'SUPER_ADMIN';
-}
-
-/** Archiving (like unlocking) is Super Admin only on the server. */
-export function canArchiveElection(role: UserRole | undefined | null): boolean {
-  return role === 'SUPER_ADMIN';
-}
+/**
+ * Permission checks for the admin UI now come from the current organisation membership:
+ * use `useWorkspace().can('<permission>')` (features/workspace/WorkspaceContext.tsx). The list is
+ * resolved by the server from the permission matrix (server/src/lib/permissions.ts), which also
+ * enforces it on every request.
+ */
+export {};

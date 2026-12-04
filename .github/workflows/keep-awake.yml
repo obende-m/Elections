@@ -1,14 +1,16 @@
 name: Keep server awake
 
 # Render's free plan puts the API to sleep after ~15 minutes without traffic, and the first request afterwards
-# takes about a minute. This pings the readiness endpoint every 5 minutes so voters never hit a cold start.
-# The endpoint also runs a trivial database query, which keeps the Supabase free project active too.
+# takes about a minute. This pings the readiness endpoint so voters never hit a cold start.
 #
-# To point it somewhere else, set a repository variable named KEEP_AWAKE_URL (Settings > Secrets and variables > Actions > Variables).
+# PLATFORM NOTE: this repository was cloned from the IDA election system. The schedule is disabled and there is
+# deliberately no default URL, so this workflow can never ping the original IDA production server. To use it,
+# set a repository variable named KEEP_AWAKE_URL (Settings > Secrets and variables > Actions > Variables) to this
+# platform's own /api/health/ready URL, then uncomment the schedule below.
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'
+  # schedule:
+  #   - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -17,10 +19,11 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    if: ${{ vars.KEEP_AWAKE_URL != '' }}
     steps:
       - name: Ping the API
         env:
-          URL: ${{ vars.KEEP_AWAKE_URL || 'https://ida-voting-server.onrender.com/api/health/ready' }}
+          URL: ${{ vars.KEEP_AWAKE_URL }}
         run: |
           # A sleeping server can take ~60s to wake, so allow a long timeout and retry a few times.
           curl --fail --silent --show-error --max-time 90 --retry 3 --retry-delay 15 --retry-all-errors "$URL"

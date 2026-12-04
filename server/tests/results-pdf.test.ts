@@ -45,6 +45,7 @@ test('the full document renders with the bundled fonts (accented names included)
     abstainedVoters: 2,
     turnoutPct: 80,
     certifiedAt: '2026-11-20T16:00:05Z',
+    organization: { name: 'Hillside Secondary School', timeZone: 'Africa/Lagos' },
     positions: [pos(1, cand('a', 5, 'Adébáyọ̀ Ọlásùnkànmí'), cand('b', 3, 'Ṣeun Adéyẹmí')), pos(1, cand('c', 4), cand('d', 4)), pos(3, cand('e', 6), cand('f', 5), cand('g', 2), cand('h', 0))],
   };
   const doc = new PDFDocument({ size: 'A4', margin: 0, bufferPages: true });

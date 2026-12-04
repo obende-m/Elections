@@ -35,7 +35,7 @@ test('feature stays off unless explicitly enabled and fully configured', () => {
 
   const prod = getWhatsappConfig({ ...full, TWILIO_INVITE_CONTENT_SID: 'HX1', PUBLIC_SERVER_URL: 'https://api.example.org/' });
   assert.equal(whatsappMode(prod), 'template');
-  assert.equal(prod?.statusCallback, 'https://api.example.org/api/twilio/status');
+  assert.equal(prod?.statusCallback, 'https://api.example.org/api/webhooks/twilio/status');
 });
 
 test('template variables are single-line and the token goes only in the button variable', () => {
@@ -45,6 +45,9 @@ test('template variables are single-line and the token goes only in the button v
     endTime: new Date('2026-11-28T17:00:00Z'),
     rawToken: 'abc123',
     votingLink: 'https://example.org/vote/abc123',
+    organizationName: 'Igarra Development Association',
+    shortName: 'IDA',
+    timeZone: 'Africa/Lagos',
   });
   assert.equal(vars['1'], 'Chinedu');
   assert.equal(vars['2'], 'IDA 2026 Election');
@@ -55,8 +58,8 @@ test('template variables are single-line and the token goes only in the button v
   }
 });
 
-test('closing time is shown in Lagos time, not the server time zone', () => {
+test('closing time is shown in the organisation time zone (Lagos here), not the server time zone', () => {
   // 17:00 UTC is 18:00 in Lagos (UTC+1, no daylight saving); en-NG uses the 24-hour clock.
-  assert.match(formatCloses(new Date('2026-11-28T17:00:00Z')) ?? '', /18:00/);
-  assert.equal(formatCloses(null), null);
+  assert.match(formatCloses(new Date('2026-11-28T17:00:00Z'), 'Africa/Lagos') ?? '', /18:00/);
+  assert.equal(formatCloses(null, 'Africa/Lagos'), null);
 });

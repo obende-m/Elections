@@ -59,9 +59,29 @@ export async function buildPositionResults(electionId: string): Promise<Position
   };
 }
 
+export interface PositionTurnoutRow {
+  position: string;
+  ballotsWithChoice: number;
+  abstentions: number;
+  turnoutPct: number;
+}
+
+/** Position-level turnout, shared by every report format. */
+export function positionTurnoutRows(positions: ElectionAnalytics['positions']): PositionTurnoutRow[] {
+  return positions.map((p) => ({ position: p.title, ballotsWithChoice: p.ballotsWithChoice ?? 0, abstentions: p.abstentions, turnoutPct: p.turnoutPct ?? 0 }));
+}
+
+/** Eligibility rows (absent for results certified before eligibility was recorded). */
+export function eligibilityRows(a: { eligibleVoters?: number; eligibleNotVoted?: number }): [string, number][] {
+  return a.eligibleVoters === undefined ? [] : [['Eligible Voters', a.eligibleVoters], ['Eligible Voters Not Yet Voted', a.eligibleNotVoted ?? 0]];
+}
+
 export interface ParticipationReport {
   election: ElectionAnalytics['election'];
   registeredVoters: number;
+  eligibleVoters?: number;
+  eligibleNotVoted?: number;
+  positions: PositionTurnoutRow[];
   ballotsCast: number;
   abstainedVoters: number;
   turnoutPct: number;
@@ -89,6 +109,9 @@ export async function buildParticipationReport(electionId: string): Promise<Part
   return {
     election: analytics.election,
     registeredVoters: analytics.registeredVoters,
+    eligibleVoters: analytics.eligibleVoters,
+    eligibleNotVoted: analytics.eligibleNotVoted,
+    positions: positionTurnoutRows(analytics.positions),
     ballotsCast: analytics.ballotsCast,
     abstainedVoters: analytics.abstainedVoters,
     turnoutPct: analytics.turnoutPct,

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ida-voting-server
+    name: election-platform-server
     runtime: node
     rootDir: server
     # Free tier for now — no card required, but the service spins down after ~15 min idle and
@@ -38,8 +38,6 @@ services:
         sync: false
       - key: COOKIE_SAME_SITE
         sync: false
-      - key: DEFAULT_ELECTION_TITLE
-        sync: false
       - key: SEED_ADMIN_EMAIL
         sync: false
       - key: SEED_ADMIN_NAME
@@ -70,6 +68,14 @@ services:
         sync: false
       - key: WHATSAPP_DEFAULT_COUNTRY_CODE
         value: "234"
+      - key: PUBLIC_REGISTRATION_ENABLED
+        sync: false
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
       - key: SMS_ENABLED
         sync: false
       - key: TWILIO_SMS_FROM

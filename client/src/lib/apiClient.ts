@@ -5,9 +5,12 @@ export const NETWORK_ERROR_MESSAGE =
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** Machine-readable reason from the server when it gave one (e.g. OTP_REQUIRED). */
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 
   /** True for failures worth retrying: no response at all (status 0) or a 5xx/gateway error. */
@@ -30,6 +33,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  headers?: Record<string, string>;
 }
 
 /** fetch() that turns a network failure (offline, DNS, server asleep, CORS) into a friendly ApiError with status 0. */
@@ -42,8 +46,13 @@ async function safeFetch(input: string, init: RequestInit): Promise<Response> {
 }
 
 /** Error payloads aren't always JSON (e.g. a proxy's 502/504 HTML page while the backend wakes up). */
-async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+async function readError(res: Response, fallback: string): Promise<ApiError> {
   const payload = await res.json().catch(() => null);
+  const code = payload && typeof payload.code === 'string' ? payload.code : undefined;
+  return new ApiError(await messageFrom(res, payload, fallback), res.status, code);
+}
+
+async function messageFrom(res: Response, payload: { message?: unknown } | null, fallback: string): Promise<string> {
   if (payload && typeof payload.message === 'string' && payload.message) return payload.message;
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     return 'The server is starting up or temporarily unavailable. Please try again in a moment.';
@@ -59,6 +68,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     headers: {
       'Content-Type': 'application/json',
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...(options.headers ?? {}),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
@@ -68,7 +78,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!res.ok) {
-    throw new ApiError(await readErrorMessage(res, 'Request failed'), res.status);
+    throw await readError(res, 'Request failed');
   }
 
   if (res.status === 204) return undefined as T;
@@ -86,7 +96,7 @@ export async function apiDownload(path: string, filename: string): Promise<void>
     onUnauthorized?.();
   }
   if (!res.ok) {
-    throw new ApiError(await readErrorMessage(res, 'Download failed'), res.status);
+    throw await readError(res, 'Download failed');
   }
 
   const blob = await res.blob();
@@ -114,7 +124,7 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
   }
 
   if (!res.ok) {
-    throw new ApiError(await readErrorMessage(res, 'Upload failed'), res.status);
+    throw await readError(res, 'Upload failed');
   }
 
   return res.json() as Promise<T>;

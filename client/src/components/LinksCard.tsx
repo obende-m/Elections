@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom';
 import { Card, CardHeader, CardTitle, Icon, ProgressBar } from './ui';
 import type { LinkStats } from '../features/analytics/types';
+import { useWorkspaceLink } from '../features/workspace/WorkspaceContext';
 
 /** Voting-link accounting: every link generated, how many were used, how many are still waiting, how many were voided. */
 export function LinksCard({ links, showManage = true }: { links?: LinkStats; showManage?: boolean }) {
+  const link = useWorkspaceLink();
   if (!links) return null;
   const rows: { label: string; value: number; hint: string; tone?: string }[] = [
     { label: 'Generated', value: links.generated, hint: 'Every link ever created' },
@@ -16,7 +18,7 @@ export function LinksCard({ links, showManage = true }: { links?: LinkStats; sho
       <CardHeader>
         <CardTitle kicker="Accountability">Voting links</CardTitle>
         {showManage && (
-          <Link to="/admin/voters" className="text-[0.8125rem] font-medium text-primary hover:underline underline-offset-4">
+          <Link to={link('voters')} className="text-[0.8125rem] font-medium text-primary hover:underline underline-offset-4">
             Manage
           </Link>
         )}

@@ -2,6 +2,7 @@ import { prisma } from '../../lib/prisma';
 import { AppError } from '../../middleware/errorHandler';
 import { writeAuditLog } from '../../lib/audit';
 import { assertElectionNotLocked } from '../../lib/electionLock';
+import { organizationIdOfElection } from '../../lib/organization';
 import { assertBallotStructureEditable, assertNoVotesForCandidate } from '../../lib/voteIntegrity';
 import { uploadCandidatePhoto, removeCandidatePhoto as deleteStoredPhoto } from '../../lib/storage';
 import type { Actor } from '../../lib/actor';
@@ -41,11 +42,13 @@ export async function createCandidate(
   await assertPositionBelongsToElection(electionId, input.positionId);
 
   const displayOrder = input.displayOrder ?? (await prisma.candidate.count({ where: { positionId: input.positionId } }));
+  const organizationId = await organizationIdOfElection(electionId);
 
   const candidate = await prisma.$transaction(async (tx) => {
     const created = await tx.candidate.create({
       data: {
         electionId,
+        organizationId,
         positionId: input.positionId,
         name: input.name,
         bio: input.bio || undefined,

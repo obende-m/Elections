@@ -6,12 +6,14 @@ import { PositionFormModal } from '../../features/positions/PositionFormModal';
 import { useCurrentElection } from '../../features/elections/useElection';
 import { LockBanner } from '../../features/elections/LockBanner';
 import type { Position } from '../../features/positions/types';
+import { useWorkspaceLink } from '../../features/workspace/WorkspaceContext';
 
 /** The ballot, as an ordered editorial list (reference 3): numeral, contest title, seats, candidates, actions. */
 export function PositionsPage() {
   const { toast } = useToast();
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const link = useWorkspaceLink();
   const { data, isLoading, isError, error, refetch, isFetching } = usePositionsList();
   const { data: electionData } = useCurrentElection();
   const election = electionData?.election;
@@ -59,7 +61,7 @@ export function PositionsPage() {
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-3.5 border-b border-on-background/80">
             <p className="eyebrow !text-on-background">{positions.length} contests · {totalCandidates} candidates</p>
-            <Link to="/admin/candidates" className="text-[0.8125rem] font-medium text-primary hover:underline underline-offset-4">
+            <Link to={link('candidates')} className="text-[0.8125rem] font-medium text-primary hover:underline underline-offset-4">
               Manage candidates
             </Link>
           </div>
@@ -115,7 +117,7 @@ export function PositionsPage() {
                       <ActionMenu
                         label={`More actions for ${p.title}`}
                         items={[
-                          { label: 'View candidates', icon: 'groups', onSelect: () => navigate(`/admin/candidates?position=${p.id}`) },
+                          { label: 'View candidates', icon: 'groups', onSelect: () => navigate(link(`candidates?position=${p.id}`)) },
                           { label: 'Delete position', icon: 'delete', tone: 'danger', disabled: isLocked, onSelect: () => handleDelete(p) },
                         ]}
                       />

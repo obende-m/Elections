@@ -1,16 +1,13 @@
 import { Router } from 'express';
 import * as resultsController from './results.controller';
-import { requireAuth, requireRole } from '../../middleware/auth.middleware';
 import { asyncHandler } from '../../lib/asyncHandler';
+import { requireOrgPermission } from '../organizations/org.middleware';
 
+/** Mounted at /api/orgs/:orgId/elections/:electionId/results. */
 const router = Router();
 
-router.use(requireAuth, requireRole('ADMIN'));
-
-router.get('/', asyncHandler(resultsController.get));
-// Recomputes the tally tables from raw Vote rows — a drift-repair safety valve, restricted to
-// SUPER_ADMIN the same way election unlock is (requireRole('ADMIN') above already lets ADMIN
-// through; this narrows just this one route).
-router.post('/reconcile', requireRole('SUPER_ADMIN'), asyncHandler(resultsController.reconcile));
+router.get('/', requireOrgPermission('results.view'), asyncHandler(resultsController.get));
+// Recomputes the tally tables from raw Vote rows: a drift-repair safety valve for senior roles only.
+router.post('/reconcile', requireOrgPermission('tallies.reconcile'), asyncHandler(resultsController.reconcile));
 
 export default router;

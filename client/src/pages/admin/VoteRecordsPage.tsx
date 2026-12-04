@@ -3,24 +3,33 @@ import { Badge, Card, DataTable, PageHeader, Pagination, SearchInput, type DataT
 import { RestrictedNotice, SensitiveNote } from '../../components/AdminNotices';
 import { useVoteRecords } from '../../features/voteRecords/useVoteRecords';
 import { ReceiptChecker } from '../../features/voteRecords/ReceiptChecker';
-import { useAuth } from '../../features/auth/AuthContext';
+import { useWorkspace } from '../../features/workspace/WorkspaceContext';
 import { useDebounced } from '../../lib/useDebounced';
 import type { VoteRecord } from '../../features/voteRecords/types';
 
 const PAGE_SIZE = 25;
-const AUTHORIZED = ['SUPER_ADMIN', 'ELECTION_COMMITTEE'];
 
 /** Election Committee / Super Admin only (server-enforced); every load is itself audit-logged. */
 export function VoteRecordsPage() {
-  const { user } = useAuth();
+  const { can, election } = useWorkspace();
   const [search, setSearch] = useState('');
   const debounced = useDebounced(search, 350);
   const [page, setPage] = useState(1);
   useEffect(() => setPage(1), [debounced]);
-  const isAuthorized = Boolean(user && AUTHORIZED.includes(user.role));
+  const secret = election.ballotSecrecy === 'SECRET';
+  const isAuthorized = can('votes.records.view') && !secret;
   const { data, isLoading, isError, error, refetch } = useVoteRecords({ search: debounced || undefined, page, pageSize: PAGE_SIZE }, { enabled: isAuthorized });
 
-  if (!isAuthorized) return <RestrictedNotice>Individual vote records are only visible to Election Committee and Super Admin accounts.</RestrictedNotice>;
+  if (secret) {
+    return (
+      <>
+        <PageHeader kicker="Secret ballot" title="Receipt check" description="Confirm a voter’s receipt was counted. In a secret-ballot election no record links any vote to a voter, so there is nothing else to look up." />
+        <SensitiveNote icon="lock">Votes in this election are stored without the voter and counted in anonymous batches. Not even the committee or the platform can see who voted for whom.</SensitiveNote>
+        {can('receipts.verify') && <ReceiptChecker onShowChoices={() => undefined} />}
+      </>
+    );
+  }
+  if (!isAuthorized) return <RestrictedNotice>Individual vote records are only visible to the electoral committee and the organization owner.</RestrictedNotice>;
 
   const columns: DataTableColumn<VoteRecord>[] = [
     {

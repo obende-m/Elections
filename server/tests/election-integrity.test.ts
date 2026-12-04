@@ -25,20 +25,21 @@ import { getElectionAnalytics, reconcileTallies } from '../src/modules/analytics
 import { toCsv } from '../src/lib/csv';
 
 let actorUser: { id: string };
-const actor = () => ({ id: actorUser.id, fullName: 'Test Admin', role: 'SUPER_ADMIN' as const });
+const actor = () => ({ id: actorUser.id, fullName: 'Test Admin', role: 'ORG_OWNER' });
+let testOrgId: string;
 
 async function makeElection(opts: { status?: 'DRAFT' | 'ACTIVE' | 'PAUSED'; endTime?: Date; maxSelections?: number; candidates?: number } = {}) {
   const election = await prisma.election.create({
-    data: { title: 'Synthetic', year: 2026, status: opts.status ?? 'ACTIVE', endTime: opts.endTime },
+    data: { organizationId: testOrgId, title: 'Synthetic', year: 2026, status: opts.status ?? 'ACTIVE', endTime: opts.endTime },
   });
   const position = await prisma.position.create({
-    data: { electionId: election.id, title: 'Chair', maxSelections: opts.maxSelections ?? 1 },
+    data: { electionId: election.id, organizationId: election.organizationId, title: 'Chair', maxSelections: opts.maxSelections ?? 1 },
   });
   await prisma.positionTally.create({ data: { electionId: election.id, positionId: position.id } });
   const candidates = [];
   for (let i = 0; i < (opts.candidates ?? 3); i++) {
     const c = await prisma.candidate.create({
-      data: { electionId: election.id, positionId: position.id, name: `Candidate ${i + 1}`, displayOrder: i },
+      data: { electionId: election.id, organizationId: election.organizationId, positionId: position.id, name: `Candidate ${i + 1}`, displayOrder: i },
     });
     await prisma.candidateTally.create({ data: { electionId: election.id, candidateId: c.id, positionId: position.id } });
     candidates.push(c);
@@ -48,7 +49,7 @@ async function makeElection(opts: { status?: 'DRAFT' | 'ACTIVE' | 'PAUSED'; endT
 
 async function makeVoterWithLink(electionId: string, n: number, isActive = true) {
   const voter = await prisma.voter.create({
-    data: { electionId, membershipNumber: `M-${electionId.slice(0, 6)}-${n}`, fullName: `Voter ${n}`, isActive },
+    data: { electionId, organizationId: testOrgId, membershipNumber: `M-${electionId.slice(0, 6)}-${n}`, fullName: `Voter ${n}`, isActive },
   });
   const { votingLink } = await voterService.issueToken(electionId, voter.id, actor());
   return { voter, rawToken: votingLink.split('/vote/')[1] };
@@ -56,8 +57,9 @@ async function makeVoterWithLink(electionId: string, n: number, isActive = true)
 
 before(async () => {
   actorUser = await prisma.user.create({
-    data: { email: `tester-${Date.now()}@example.test`, passwordHash: 'x', fullName: 'Test Admin', role: 'SUPER_ADMIN' },
+    data: { email: `tester-${Date.now()}@example.test`, passwordHash: 'x', fullName: 'Test Admin' },
   });
+  testOrgId = (await prisma.organization.create({ data: { slug: `integrity-${Date.now()}`, name: 'Integrity Org', status: 'ACTIVE' } })).id;
 });
 
 after(async () => {
@@ -226,12 +228,12 @@ test('closing during a burst of votes: every counted vote is inside the certifie
   const votes = voters.map((v, i) =>
     votingService.castVote(v.rawToken, { selections: [{ positionId: position.id, candidateIds: [candidates[i % 3].id] }] })
   );
-  // Close part-way through the burst, once a few ballots have landed (election was created last, so it is the "current" election).
+  // Close part-way through the burst, once a few ballots have landed.
   const closing = (async () => {
     for (let i = 0; i < 200 && (await prisma.vote.count({ where: { electionId: election.id } })) < 5; i++) {
       await new Promise((r) => setTimeout(r, 5));
     }
-    await closeElection(actor());
+    await closeElection(election, actor());
   })();
   const outcomes = await Promise.allSettled(votes);
   await closing;
@@ -262,7 +264,7 @@ test('closing the election waits for an in-flight ballot transaction (row lock) 
   const inFlightBallot = prisma.$transaction(async (tx) => {
     // exactly what castVote does at the start of its transaction
     await tx.$queryRaw`SELECT id FROM elections WHERE id = ${election.id} FOR SHARE`;
-    closing = closeElection(actor()).then(() => (closeFinished = true));
+    closing = closeElection(election, actor()).then(() => (closeFinished = true));
     await new Promise((r) => setTimeout(r, 600)); // ballot is "still being written"
     assert.equal(closeFinished, false, 'close must not complete while a ballot transaction holds the election row');
     release();
@@ -301,7 +303,7 @@ test('issuing a new link voids the previous one immediately', async () => {
 
 test('concurrent issue + replace never leaves two live links', async () => {
   const { election } = await makeElection();
-  const voter = await prisma.voter.create({ data: { electionId: election.id, membershipNumber: `C-${Date.now()}`, fullName: 'Race Voter' } });
+  const voter = await prisma.voter.create({ data: { electionId: election.id, organizationId: election.organizationId, membershipNumber: `C-${Date.now()}`, fullName: 'Race Voter' } });
   await Promise.allSettled([
     voterService.issueToken(election.id, voter.id, actor()),
     voterService.issueToken(election.id, voter.id, actor()),
@@ -315,7 +317,7 @@ test('database refuses a second live link or a second used link for one voter', 
   const { election } = await makeElection();
   const { voter } = await makeVoterWithLink(election.id, 1);
   const mk = (status: 'ISSUED' | 'CONSUMED', n: string) =>
-    prisma.votingToken.create({ data: { electionId: election.id, voterId: voter.id, tokenHash: `h-${n}-${Date.now()}`, tokenEncrypted: 'x', status } });
+    prisma.votingToken.create({ data: { electionId: election.id, organizationId: election.organizationId, voterId: voter.id, tokenHash: `h-${n}-${Date.now()}`, tokenEncrypted: 'x', status } });
   await assert.rejects(mk('ISSUED', 'a'), /Unique constraint/);
   await prisma.votingToken.updateMany({ where: { voterId: voter.id }, data: { status: 'REVOKED' } });
   await mk('CONSUMED', 'b');
@@ -327,7 +329,7 @@ test('link accounting: generated / used / awaiting / voided / re-issued add up',
   const a = await makeVoterWithLink(election.id, 1); // will vote
   const b = await makeVoterWithLink(election.id, 2); // will be re-issued once, then vote
   await makeVoterWithLink(election.id, 3); // awaiting
-  await prisma.voter.create({ data: { electionId: election.id, membershipNumber: `N-${Date.now()}`, fullName: 'No Link' } });
+  await prisma.voter.create({ data: { electionId: election.id, organizationId: election.organizationId, membershipNumber: `N-${Date.now()}`, fullName: 'No Link' } });
   await votingService.castVote(a.rawToken, { selections: [{ positionId: position.id, candidateIds: [candidates[0].id] }] });
   const re = await voterService.replaceToken(election.id, b.voter.id, actor());
   await votingService.castVote(re.votingLink.split('/vote/')[1], { selections: [{ positionId: position.id, candidateIds: [candidates[1].id] }] });

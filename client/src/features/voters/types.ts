@@ -12,18 +12,12 @@ export interface Voter {
   votingStatus: VotingStatus;
   /** When the current link actually went out (Twilio accepted it, or the admin confirmed sending it from their phone). Null = not sent yet. */
   linkSentAt: string | null;
-  linkSentVia: 'SMS' | 'MY_SMS' | 'WHATSAPP' | null;
+  /** MY_SMS appears only on records carried over from the original system. */
+  linkSentVia: 'SMS' | 'WHATSAPP' | 'EMAIL' | 'MY_SMS' | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface WhatsappQueueVoter {
-  id: string;
-  membershipNumber: string;
-  fullName: string;
-  phone: string | null;
-  votingLink: string;
-}
 
 export interface VoterListResult {
   voters: Voter[];

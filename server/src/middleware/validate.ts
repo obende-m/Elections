@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { ZodType } from 'zod';
 import { AppError } from './errorHandler';
+import '../lib/validationMessages'; // plain-language messages for every schema (zod 4)
 
 /** Validates and replaces req.body with the parsed result of `schema`. */
 export function validateBody(schema: ZodType) {

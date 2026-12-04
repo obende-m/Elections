@@ -38,24 +38,202 @@ enum VoterVotingStatus {
   REVOKED
 }
 
+// ---------------------------------------------------------------------------
+// Tenancy. Every organisation-owned row carries organizationId; election-owned rows reference
+// (electionId, organizationId) -> elections(id, organizationId) so the database itself refuses a
+// row whose organisation disagrees with its election's. See docs/TENANT_SECURITY.md and D-003.
+// ---------------------------------------------------------------------------
+
+enum OrganizationStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+  REJECTED
+  ARCHIVED
+}
+
+enum OrganizationType {
+  COMMUNITY_ASSOCIATION
+  PROFESSIONAL_ASSOCIATION
+  ALUMNI_ASSOCIATION
+  STUDENT_ASSOCIATION
+  SCHOOL
+  RELIGIOUS_ORGANIZATION
+  UNION
+  COOPERATIVE
+  CLUB
+  OTHER
+}
+
+model Organization {
+  id                 String             @id @default(uuid())
+  slug               String             @unique // URL identifier, lowercase a-z0-9 and hyphens
+  name               String
+  type               OrganizationType   @default(OTHER)
+  status             OrganizationStatus @default(PENDING_APPROVAL)
+  description        String?
+  logoUrl            String?
+  contactEmail       String?
+  contactPhone       String?
+  website            String?
+  address            String?
+  registrationNumber String? // e.g. CAC number, where applicable
+  // Locale defaults that used to be hardcoded for IDA (Africa/Lagos, +234).
+  timezone           String             @default("UTC")
+  defaultCountryCode String? // calling code without "+", used to normalise local phone numbers
+  // Branding and other non-relational preferences (colours, display labels). Never secrets.
+  settings           Json?
+  approvedAt         DateTime?
+  approvedById       String?
+  suspendedAt        DateTime?
+  suspensionReason   String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  elections Election[]
+  auditLogs AuditLog[]
+
+  memberships   OrganizationMembership[]
+  invitations   OrganizationInvitation[]
+  emailSettings OrganizationEmailSettings?
+  subscription  OrganizationSubscription?
+
+  @@index([status])
+  @@map("organizations")
+}
+
+// Platform staff. Grants platform administration only — never access to any organisation's
+// elections, voters or ballots (that requires an OrganizationMembership). See D-006.
+enum PlatformRole {
+  PLATFORM_SUPER_ADMIN
+  PLATFORM_ADMIN
+  PLATFORM_SUPPORT
+}
+
+// Organisation-scoped roles. What each may do is the permission matrix in src/lib/permissions.ts.
+enum OrgRole {
+  ORG_OWNER
+  ORG_ADMIN
+  COMMITTEE_CHAIR
+  COMMITTEE_MEMBER
+  ELECTION_OFFICER
+  AUDITOR
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum EmailSendingMode {
+  PLATFORM
+  OWN_RESEND
+}
+
+/// How an organisation's voting-link emails are sent. PLATFORM: the platform's Resend account, shown
+/// with the organisation's name and replies going to it. OWN_RESEND: the organisation's own Resend
+/// account and verified sending address. The API key and webhook secret are stored encrypted
+/// (AES-256-GCM, bound to the organisation) and are never returned by the API.
+model OrganizationEmailSettings {
+  organizationId          String           @id
+  organization            Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  mode                    EmailSendingMode @default(PLATFORM)
+  senderName              String?
+  replyTo                 String?
+  fromAddress             String?
+  apiKeyCiphertext        String?
+  apiKeyHint              String?
+  /// Emails a day the organisation's own Resend plan allows (100 on Resend's free plan); null = no known limit.
+  dailyLimit              Int?
+  webhookSecretCiphertext String?
+  lastTestAt              DateTime?
+  lastTestOk              Boolean?
+  lastTestError           String?
+  updatedById             String?
+  updatedAt               DateTime         @updatedAt
+  createdAt               DateTime         @default(now())
+
+  @@map("organization_email_settings")
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+/// An emailed invitation to join an organisation with a role. Only the SHA-256 of the link's secret
+/// is stored; the link itself goes to the invitee's email and nowhere else (never to the inviter).
+/// At most one PENDING invitation per organisation and email (partial unique index in the migration).
+model OrganizationInvitation {
+  id             String           @id @default(uuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  /// Lower-cased.
+  email          String
+  role           OrgRole
+  tokenHash      String           @unique
+  status         InvitationStatus @default(PENDING)
+  expiresAt      DateTime
+  invitedById    String?
+  invitedBy      User?            @relation("InvitationSentBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  acceptedById   String?
+  acceptedBy     User?            @relation("InvitationAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  sendCount      Int              @default(1)
+  lastSentAt     DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([organizationId, status])
+  @@map("organization_invitations")
+}
+
+// A person's role inside one organisation. The same user may belong to several organisations with
+// a different role in each; nothing about one membership carries over to another.
+model OrganizationMembership {
+  id             String           @id @default(uuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrgRole
+  status         MembershipStatus @default(ACTIVE)
+  createdById    String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+  @@map("organization_memberships")
+}
+
 model User {
-  id                      String        @id @default(uuid())
-  email                   String        @unique
-  passwordHash            String
-  fullName                String
-  role                    Role          @default(ADMIN)
-  isActive                Boolean       @default(true)
-  passwordResetTokenHash  String?       @unique
-  passwordResetExpiresAt  DateTime?
-  createdAt               DateTime      @default(now())
-  updatedAt               DateTime      @updatedAt
-  sessions                Session[]
-  auditLogs               AuditLog[]
-  tokensIssued            VotingToken[] @relation("TokenIssuedBy")
-  tokensRevoked           VotingToken[] @relation("TokenRevokedBy")
-  electionsLocked         Election[]    @relation("ElectionLockedBy")
-  electionsUnlocked       Election[]    @relation("ElectionUnlockedBy")
-  messagesSent            MessageLog[]  @relation("MessageSentBy")
+  id                     String                   @id @default(uuid())
+  email                  String                   @unique
+  passwordHash           String
+  fullName               String
+  // The single global role of the original system, kept read-only for history. Authorisation uses
+  // platformRole and OrganizationMembership only; the tenancy migration copied this into memberships.
+  legacyRole             Role?                    @map("role")
+  platformRole           PlatformRole?
+  isActive               Boolean                  @default(true)
+  passwordResetTokenHash String?                  @unique
+  passwordResetExpiresAt DateTime?
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+  sessions               Session[]
+  auditLogs              AuditLog[]
+  tokensIssued           VotingToken[]            @relation("TokenIssuedBy")
+  tokensRevoked          VotingToken[]            @relation("TokenRevokedBy")
+  electionsLocked        Election[]               @relation("ElectionLockedBy")
+  electionsUnlocked      Election[]               @relation("ElectionUnlockedBy")
+  messagesSent           MessageLog[]             @relation("MessageSentBy")
+  memberships            OrganizationMembership[]
+  invitationsSent        OrganizationInvitation[] @relation("InvitationSentBy")
+  invitationsAccepted    OrganizationInvitation[] @relation("InvitationAcceptedBy")
+  platformSettingsEdits  PlatformSettings[]
 
   @@map("users")
 }
@@ -72,103 +250,128 @@ model Session {
 }
 
 model Election {
-  id            String         @id @default(uuid())
-  title         String
-  year          Int            // Configurable election year (e.g. 2024, 2026)
-  description   String?
-  status        ElectionStatus @default(DRAFT)
-  startTime     DateTime?
-  endTime       DateTime?
-  settings      Json?          // Dynamic JSON settings
+  id             String         @id @default(uuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  title          String
+  year           Int // Configurable election year (e.g. 2024, 2026)
+  description    String?
+  status         ElectionStatus @default(DRAFT)
+  startTime      DateTime?
+  endTime        DateTime?
+  settings       Json? // Dynamic JSON settings
 
   // Election Lock: an independent read-only guard, layered on top of `status`. Closing an
   // election locks it automatically; a lock can also be triggered manually at any time (the
   // dashboard's "Emergency Lock"). Only a SUPER_ADMIN may unlock. Full history of every
   // lock/unlock cycle lives in AuditLog — these fields only reflect the current state.
-  isLocked      Boolean        @default(false)
-  lockedAt      DateTime?
-  lockedById    String?
-  lockedBy      User?          @relation("ElectionLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
-  unlockedAt    DateTime?
-  unlockedById  String?
-  unlockedBy    User?          @relation("ElectionUnlockedBy", fields: [unlockedById], references: [id], onDelete: SetNull)
+  isLocked     Boolean   @default(false)
+  lockedAt     DateTime?
+  lockedById   String?
+  lockedBy     User?     @relation("ElectionLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+  unlockedAt   DateTime?
+  unlockedById String?
+  unlockedBy   User?     @relation("ElectionUnlockedBy", fields: [unlockedById], references: [id], onDelete: SetNull)
 
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  positions        Position[]
-  voters           Voter[]
-  votingTokens     VotingToken[]
-  votes            Vote[]
-  auditLogs        AuditLog[]
-  candidateTallies CandidateTally[]
-  messageLogs      MessageLog[]
-  positionTallies  PositionTally[]
-  tally            ElectionTally?
-  activityBuckets  ActivityBucket[]
-  resultSnapshot   ElectionResultSnapshot?
+  positions             Position[]
+  candidates            Candidate[]
+  voters                Voter[]
+  votingTokens          VotingToken[]
+  votes                 Vote[]
+  auditLogs             AuditLog[]
+  candidateTallies      CandidateTally[]
+  messageLogs           MessageLog[]
+  positionTallies       PositionTally[]
+  tally                 ElectionTally?
+  activityBuckets       ActivityBucket[]
+  resultSnapshot        ElectionResultSnapshot?
+  pendingBallots        PendingBallot[]
+  distributionCampaigns DistributionCampaign[]
+  otpChallenges         OtpChallenge[]
 
+  // Target of every child's composite (electionId, organizationId) foreign key.
+  @@unique([id, organizationId])
+  @@index([organizationId, status])
   @@map("elections")
 }
 
 model Position {
-  id            String      @id @default(uuid())
-  electionId    String
-  election      Election    @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  title         String
-  description   String?
-  maxSelections Int         @default(1)
-  displayOrder  Int         @default(0)
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  id             String   @id @default(uuid())
+  electionId     String
+  organizationId String
+  election       Election @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  title          String
+  description    String?
+  maxSelections  Int      @default(1)
+  displayOrder   Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  candidates    Candidate[]
-  votes         Vote[]
-  tally         PositionTally?
+  candidates Candidate[]
+  votes      Vote[]
+  tally      PositionTally?
 
+  // Target of Candidate/Vote (positionId, electionId) foreign keys: a candidate or vote can only
+  // reference a position in its own election.
+  @@unique([id, electionId])
   @@index([electionId])
+  @@index([organizationId])
   @@map("positions")
 }
 
 model Candidate {
-  id           String    @id @default(uuid())
-  positionId   String
-  position     Position  @relation(fields: [positionId], references: [id], onDelete: Cascade)
-  electionId   String
-  name         String
-  bio          String?
-  photoUrl     String?
-  displayOrder Int       @default(0)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id             String   @id @default(uuid())
+  positionId     String
+  electionId     String
+  organizationId String
+  position       Position @relation(fields: [positionId, electionId], references: [id, electionId], onDelete: Cascade)
+  election       Election @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  name           String
+  bio            String?
+  photoUrl       String?
+  displayOrder   Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  votes        Vote[]
-  tally        CandidateTally?
+  votes Vote[]
+  tally CandidateTally?
 
+  // Target of Vote (candidateId, positionId): a vote's candidate must stand for that vote's position.
+  @@unique([id, positionId])
   @@index([positionId])
+  @@index([electionId])
   @@map("candidates")
 }
 
 model Voter {
   id               String            @id @default(uuid())
   electionId       String
-  election         Election          @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  membershipNumber String            // e.g. IDA-000-000
+  organizationId   String
+  election         Election          @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  membershipNumber String // organisation's own member/voter identifier
   fullName         String
   email            String?
   phone            String?
-  ward             String?           // e.g. Ward 01 - Okore
+  ward             String? // e.g. Ward 01 - Okore
   isActive         Boolean           @default(true)
   votingStatus     VoterVotingStatus @default(NOT_ISSUED)
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
-  tokens           VotingToken[]
-  votes            Vote[]
-  messageLogs      MessageLog[]
+  tokens                 VotingToken[]
+  distributionRecipients DistributionRecipient[]
+  votes                  Vote[]
+  messageLogs            MessageLog[]
 
   @@unique([electionId, membershipNumber])
+  // Target of VotingToken/Vote/MessageLog (voterId, electionId): those rows can only point at a
+  // voter on the same election's roll.
+  @@unique([id, electionId])
   @@index([electionId, votingStatus])
+  @@index([organizationId])
   @@map("voters")
 }
 
@@ -176,79 +379,178 @@ model Voter {
 // Replacing a token means revoking the current one and issuing a brand new row, linked via
 // replacesTokenId so the full chain of custody survives for audit purposes.
 model VotingToken {
-  id              String       @id @default(uuid())
-  voterId         String
-  voter           Voter        @relation(fields: [voterId], references: [id], onDelete: Cascade)
-  electionId      String
-  election        Election     @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  tokenHash       String       @unique  // sha256 of the raw token; used for O(1) verification lookups
-  tokenEncrypted  String       // AES-256-GCM ciphertext of the raw token; lets admins re-display/re-export a link without ever storing it in plaintext
-  status          TokenStatus  @default(ISSUED)
+  id             String      @id @default(uuid())
+  voterId        String
+  electionId     String
+  organizationId String
+  voter          Voter       @relation(fields: [voterId, electionId], references: [id, electionId], onDelete: Cascade)
+  election       Election    @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  tokenHash      String      @unique // sha256 of the raw token; used for O(1) verification lookups
+  // Legacy only: the original system kept a reversible copy so admins could re-display links. The platform
+  // never writes or reads it (credentials are hash-only, D-007); scripts/purge-recoverable-tokens.ts clears old rows.
+  tokenEncrypted String?
+  status         TokenStatus @default(ISSUED)
 
-  issuedAt        DateTime     @default(now())
-  issuedById      String?
-  issuedBy        User?        @relation("TokenIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
+  issuedAt   DateTime @default(now())
+  issuedById String?
+  issuedBy   User?    @relation("TokenIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
 
   firstAccessedAt DateTime?
   consumedAt      DateTime?
 
-  revokedAt       DateTime?
-  revokedById     String?
-  revokedBy       User?        @relation("TokenRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("TokenRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
 
-  expiresAt       DateTime?
+  expiresAt DateTime?
 
-  replacesTokenId String?      @unique
-  replacesToken   VotingToken? @relation("TokenChain", fields: [replacesTokenId], references: [id])
-  replacedBy      VotingToken? @relation("TokenChain")
+  replacesTokenId String?       @unique
+  replacesToken   VotingToken?  @relation("TokenChain", fields: [replacesTokenId], references: [id])
+  replacedBy      VotingToken?  @relation("TokenChain")
   messageLogs     MessageLog[]
+  otpChallenge    OtpChallenge?
 
   @@index([voterId])
   @@index([electionId, status])
+  @@index([organizationId])
   @@map("voting_tokens")
 }
 
-// One row per automatic message sent to a voter (WhatsApp via Twilio). Deliberately never stores
-// the message text: it carries the voter's live voting link. `status` mirrors Twilio's message
-// status (queued, sent, delivered, read, failed, undelivered) and is updated by the status webhook.
+// One row per message attempt to a voter on one channel (SMS, WHATSAPP, EMAIL; MY_SMS on legacy rows).
+// Deliberately never stores the message text: it carried the voter's live voting link. `status` mirrors
+// the provider's status (queued, sent, delivered, read, failed, undelivered) and is updated by the
+// signed status webhook (modules/distribution/webhook.routes.ts). `toNumber` holds the destination as
+// sent (phone or email); admin APIs only ever return it masked.
 model MessageLog {
-  id           String       @id @default(uuid())
-  electionId   String
-  election     Election     @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  voterId      String
-  voter        Voter        @relation(fields: [voterId], references: [id], onDelete: Cascade)
-  tokenId      String?      // the voting link this message carried
-  token        VotingToken? @relation(fields: [tokenId], references: [id], onDelete: SetNull)
-  channel      String       // WHATSAPP
-  toNumber     String       // E.164, as sent (the voter's phone may be edited later)
-  providerSid  String?      @unique // Twilio message SID; null when Twilio rejected the request outright
-  status       String
-  errorCode    String?
-  errorMessage String?
-  sentById     String?
-  sentBy       User?        @relation("MessageSentBy", fields: [sentById], references: [id], onDelete: SetNull)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id             String                 @id @default(uuid())
+  electionId     String
+  organizationId String
+  election       Election               @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  voterId        String
+  voter          Voter                  @relation(fields: [voterId, electionId], references: [id, electionId], onDelete: Cascade)
+  tokenId        String? // the voting link this message carried
+  token          VotingToken?           @relation(fields: [tokenId], references: [id], onDelete: SetNull)
+  channel        String // WHATSAPP
+  toNumber       String // E.164, as sent (the voter's phone may be edited later)
+  providerSid    String?                @unique // Twilio message SID; null when Twilio rejected the request outright
+  status         String
+  errorCode      String?
+  errorMessage   String?
+  sentById       String?
+  sentBy         User?                  @relation("MessageSentBy", fields: [sentById], references: [id], onDelete: SetNull)
+  /// Which adapter sent it (twilio, resend, log, capture).
+  provider       String?
+  recipientId    String?
+  recipient      DistributionRecipient? @relation(fields: [recipientId], references: [id], onDelete: SetNull)
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
 
   @@index([electionId, voterId])
+  @@index([organizationId])
+  @@index([recipientId])
   @@map("message_logs")
 }
 
-// OPEN BALLOT with controlled access: individual vote records are traceable to the voter who
-// cast them (by design, per election committee decision), but visibility is restricted at the
-// application layer to ELECTION_COMMITTEE/SUPER_ADMIN roles, never exposed via exports/reports/
-// public APIs, and every read of individual records is itself audit-logged. See voting.service.ts.
+// ---------------------------------------------------------------------------
+// Voter link distribution (Phase 7, D-007/D-008). Credentials are created by the distribution worker at
+// send time and handed only to the messaging provider; only their hash is stored. No row here, and no
+// API response, ever holds a raw token or a voting URL.
+// ---------------------------------------------------------------------------
+
+enum DistributionKind {
+  INVITE
+  REMINDER
+}
+
+enum DistributionAudience {
+  NOT_SENT // eligible voters whose current link has not been delivered (or who have none)
+  NOT_VOTED // every eligible voter who has not voted (reminders)
+  SELECTED // explicit voters chosen by the admin
+}
+
+enum CampaignStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum RecipientStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model DistributionCampaign {
+  id             String               @id @default(uuid())
+  electionId     String
+  organizationId String
+  election       Election             @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  kind           DistributionKind
+  audience       DistributionAudience
+  channels       String[]
+  status         CampaignStatus       @default(ACTIVE)
+  createdById    String?
+  createdByName  String?
+  createdAt      DateTime             @default(now())
+  completedAt    DateTime?
+
+  recipients DistributionRecipient[]
+
+  // Target of DistributionRecipient (campaignId, electionId): a recipient always belongs to its campaign's election.
+  @@unique([id, electionId])
+  @@index([electionId, createdAt])
+  @@map("distribution_campaigns")
+}
+
+model DistributionRecipient {
+  id             String               @id @default(uuid())
+  campaignId     String
+  electionId     String
+  organizationId String
+  campaign       DistributionCampaign @relation(fields: [campaignId, electionId], references: [id, electionId], onDelete: Cascade)
+  voterId        String
+  voter          Voter                @relation(fields: [voterId, electionId], references: [id, electionId], onDelete: Cascade)
+  status         RecipientStatus      @default(QUEUED)
+  /// Why nothing was sent (no phone, already voted, inactive…) or why it failed. Never message content.
+  reason         String?
+  attempts       Int                  @default(0)
+  claimedAt      DateTime?
+  lastAttemptAt  DateTime?
+  deliveredAt    DateTime?
+  /// Not to be attempted before this time (waiting for an email account's daily limit to reset).
+  notBefore      DateTime?
+  /// The credential this recipient's latest attempt issued (hash-only row).
+  tokenId        String?
+
+  messageLogs MessageLog[]
+
+  // One recipient row per voter per campaign: re-running or retrying can never send a voter two campaigns' worth.
+  @@unique([campaignId, voterId])
+  @@index([status, claimedAt])
+  @@index([status, notBefore])
+  @@index([electionId])
+  @@map("distribution_recipients")
+}
+
+// Ballot secrecy is per election (ElectionSettings.ballotSecrecy, D-011):
+//  - OPEN: votes are traceable to the voter (voterId set), visible only to committee roles on the
+//    audit-logged Vote Records screen, never in exports/reports/public APIs.
+//  - SECRET: voterId is NULL and rows are written by the ballot box's counting batches
+//    (lib/ballotBox.ts), never in the voter's own transaction, all with one shared batch time.
 model Vote {
   id              String    @id @default(uuid())
   electionId      String
-  election        Election  @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  organizationId  String
+  election        Election  @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
   positionId      String
-  position        Position  @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  position        Position  @relation(fields: [positionId, electionId], references: [id, electionId], onDelete: Cascade)
   candidateId     String
-  candidate       Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
-  voterId         String
-  voter           Voter     @relation(fields: [voterId], references: [id], onDelete: Cascade)
-  referenceNumber String    // shared across every position in one ballot submission; shown to the voter as their receipt
+  candidate       Candidate @relation(fields: [candidateId, positionId], references: [id, positionId], onDelete: Cascade)
+  voterId         String? // NULL in secret-ballot elections
+  voter           Voter?    @relation(fields: [voterId, electionId], references: [id, electionId], onDelete: Cascade)
+  referenceNumber String // shared across every position in one ballot submission; shown to the voter as their receipt
   castAt          DateTime  @default(now())
 
   @@unique([voterId, positionId, candidateId])
@@ -257,29 +559,52 @@ model Vote {
   @@index([positionId])
   @@index([candidateId])
   @@index([electionId, castAt])
+  @@index([organizationId])
   @@map("votes")
+}
+
+// The secret-ballot box: one row per cast ballot waiting for the next counting batch. `payload` is
+// AES-256-GCM ciphertext of { referenceNumber, selections } under a key the database never sees, and the
+// row has no voter and no timestamp. Counting (lib/ballotBox.ts) decrypts a shuffled batch of at least
+// BALLOT_BATCH_MIN ballots in one separate transaction, writes anonymous Vote rows, and deletes these rows,
+// so nothing in the database ties a voter's token to their choices. See docs/DECISIONS.md D-022.
+model PendingBallot {
+  id             String   @id @default(uuid())
+  electionId     String
+  organizationId String
+  election       Election @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  payload        String
+
+  @@index([electionId])
+  @@map("pending_ballots")
 }
 
 model AuditLog {
   id         String   @id @default(uuid())
-  action     String   // e.g. ADMIN_LOGIN, ELECTION_OPENED, VOTE_CAST
-  actorId    String?  // Can link to user id or voter session context
-  actorRole  Role?    // ADMIN or VOTER
-  actorName  String?  // Text description of the actor for readability
-  targetType String?  // e.g. CANDIDATE, VOTER, ELECTION
+  action     String // e.g. ADMIN_LOGIN, ELECTION_OPENED, VOTE_CAST
+  actorId    String? // Can link to user id or voter session context
+  actorRole  String? // the actor's role when acting: an OrgRole, a PlatformRole, VOTER, or a legacy Role on migrated rows
+  actorName  String? // Text description of the actor for readability
+  targetType String? // e.g. CANDIDATE, VOTER, ELECTION
   targetId   String?
-  metadata   Json?    // Detailed dynamic context (e.g. IPs, changes list)
+  metadata   Json? // Detailed dynamic context (e.g. IPs, changes list)
   ipAddress  String?
   userAgent  String?
   timestamp  DateTime @default(now())
-  
-  userId     String?
-  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  electionId String?
-  election   Election? @relation(fields: [electionId], references: [id], onDelete: SetNull)
+
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  electionId     String?
+  election       Election?     @relation(fields: [electionId], references: [id], onDelete: SetNull)
+  // Null only for platform-level events (e.g. a login before any organisation is chosen). When
+  // electionId is set, a database trigger (audit_logs_set_organization) overwrites this with the
+  // election's organisation, so an audit row can never be attributed to the wrong tenant.
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
   @@index([electionId, timestamp])
   @@index([electionId, action])
+  @@index([organizationId, timestamp])
   @@map("audit_logs")
 }
 
@@ -363,4 +688,93 @@ model ElectionResultSnapshot {
   certifiedById String?
 
   @@map("election_result_snapshots")
+}
+
+// Optional phone verification (Phase 8, D-010). One row per voting link: the current code (as a keyed hash,
+// never the code), its expiry and attempt count, and the send budget for that link. A correct code yields a
+// short-lived signed grant bound to this link; ballot and cast require the link AND the grant. Verifying
+// never consumes the link and never decides whether someone has voted.
+model OtpChallenge {
+  id              String      @id @default(uuid())
+  tokenId         String      @unique
+  token           VotingToken @relation(fields: [tokenId], references: [id], onDelete: Cascade)
+  electionId      String
+  organizationId  String
+  election        Election    @relation(fields: [electionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// HMAC-SHA256 of the current code under a server-held key; null once used or before the first send.
+  codeHash        String?
+  expiresAt       DateTime?
+  attempts        Int         @default(0)
+  sendCount       Int         @default(0)
+  windowStartedAt DateTime    @default(now())
+  lastSentAt      DateTime?
+  verifiedAt      DateTime?
+
+  @@index([electionId])
+  @@map("otp_challenges")
+}
+
+// ---------------------------------------------------------------------------
+// Platform settings and billing placeholders (Phase 3, D-028)
+// ---------------------------------------------------------------------------
+
+/// The platform's own settings: exactly one row (id = 'platform', enforced by a CHECK constraint).
+/// Written only from the platform console; organisations can read it (nothing here is secret).
+model PlatformSettings {
+  id               String   @id @default("platform")
+  /// Whether organisations may register themselves. PUBLIC_REGISTRATION_ENABLED=false overrides it.
+  registrationOpen Boolean  @default(true)
+  /// Shown to people who need help (sign-in, registration, rejection emails).
+  supportEmail     String?
+  /// A short notice shown at the top of every organisation workspace, e.g. planned maintenance.
+  announcement     String?
+  updatedById      String?
+  updatedBy        User?    @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt        DateTime @default(now()) @updatedAt
+
+  @@map("platform_settings")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+/// Future subscription plans. Placeholder only: no charging and no enforcement exist yet. `limits` is a
+/// JSON object such as { "maxVoters": 500, "emailsPerDay": 100 }, read by nothing yet.
+model Plan {
+  id            String                     @id @default(uuid())
+  code          String                     @unique
+  name          String
+  description   String?
+  limits        Json                       @default("{}")
+  /// At most one plan is the default (partial unique index in the migration).
+  isDefault     Boolean                    @default(false)
+  isActive      Boolean                    @default(true)
+  createdAt     DateTime                   @default(now())
+  updatedAt     DateTime                   @default(now()) @updatedAt
+  subscriptions OrganizationSubscription[]
+
+  @@map("plans")
+}
+
+/// An organisation's plan. No row = the default plan. The external ids are for a payment provider later.
+model OrganizationSubscription {
+  id                     String             @id @default(uuid())
+  organizationId         String             @unique
+  organization           Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  planId                 String
+  plan                   Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  status                 SubscriptionStatus @default(ACTIVE)
+  startedAt              DateTime           @default(now())
+  currentPeriodEnd       DateTime?
+  externalCustomerId     String?
+  externalSubscriptionId String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @default(now()) @updatedAt
+
+  @@index([planId])
+  @@map("organization_subscriptions")
 }

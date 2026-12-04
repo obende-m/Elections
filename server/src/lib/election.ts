@@ -1,39 +1,16 @@
 import { prisma } from './prisma';
 import { writeAuditLog } from './audit';
 import { certifyElectionResults } from '../modules/analytics/analytics.service';
+import { countPendingBallots } from './ballotBox';
 import type { Election } from '@prisma/client';
 
 const SYSTEM_ACTOR_NAME = 'Automated Election Schedule';
 
 /**
- * Returns the election that voter/candidate/position management currently operates on, defaulting
- * to the most recently created non-archived election. Full election creation/switching UI lands
- * in the Election Management module; until then this bootstraps a single default election so the
- * rest of the system (which is already fully multi-election-scoped in the schema) has one to use.
- */
-export async function getCurrentElection(): Promise<Election> {
-  const existing = await prisma.election.findFirst({
-    where: { status: { not: 'ARCHIVED' } },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  const election =
-    existing ??
-    (await prisma.election.create({
-      data: {
-        title: process.env.DEFAULT_ELECTION_TITLE ?? 'General Election',
-        year: new Date().getFullYear(),
-        status: 'DRAFT',
-      },
-    }));
-
-  return applyScheduledTransition(election);
-}
-
-/**
  * Auto-open/auto-close based on the election's own startTime/endTime — deliberately runs
- * opportunistically on every getCurrentElection() call (i.e. on virtually every admin request and
- * every dashboard poll) rather than a dedicated timer or external cron. During an active election
+ * opportunistically whenever an election is resolved for a request (resolveElection in
+ * modules/organizations/org.middleware.ts — i.e. on virtually every admin request and dashboard poll —
+ * and on every voter request) rather than a dedicated timer or external cron. During an active election
  * there's near-constant traffic (admins watching turnout, voters casting ballots), so in practice
  * this fires within moments of the scheduled time. The one soft edge case: if truly nothing hits
  * the app in the window straddling the scheduled moment, the transition happens on the next request
@@ -81,6 +58,8 @@ export async function applyScheduledTransition(election: Election): Promise<Elec
     if (claimed.count === 1) {
       await prisma.$transaction(
         async (tx) => {
+          // Count every secret ballot still waiting before certifying (lib/ballotBox.ts).
+          await countPendingBallots(tx, election, { flush: true });
           await certifyElectionResults(tx, election.id, null);
         },
         // Default 5s interactive-transaction timeout is too tight for certifyElectionResults' read

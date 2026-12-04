@@ -13,7 +13,17 @@ export interface ResolvedVotingSession {
     isLocked: boolean;
     startTime: string | null;
     endTime: string | null;
+    /** The organisation's own guidance for voters. */
+    instructions?: string | null;
+    /** What the organisation calls the voter identifier. */
+    voterIdLabel?: string;
+    /** A code sent to the voter's registered phone must be confirmed before the ballot opens. */
+    otpRequired?: boolean;
   };
+  /** Masked registered phone the code goes to (only when verification is required). */
+  otpPhone?: string | null;
+  /** Whose election this is. Missing on sessions stored before organisations existed. */
+  organization?: { name: string; logoUrl: string | null; timeZone: string };
 }
 
 export interface BallotCandidate {
@@ -33,7 +43,8 @@ export interface BallotPosition {
 }
 
 export interface Ballot {
-  election: { id: string; title: string; year: number };
+  election: { id: string; title: string; year: number; instructions?: string | null; ballotSecrecy?: 'OPEN' | 'SECRET' };
+  organization?: { name: string; logoUrl: string | null };
   positions: BallotPosition[];
 }
 

@@ -1,8 +1,11 @@
 import jwt from 'jsonwebtoken';
 
+/**
+ * Identity only. Roles and memberships are deliberately NOT in the token: they are re-read from the
+ * database on every request, so a removed membership or a changed role applies on the next click.
+ */
 export interface AccessTokenPayload {
   sub: string;
-  role: 'ADMIN' | 'ELECTION_COMMITTEE' | 'SUPER_ADMIN';
   fullName: string;
 }
 
@@ -15,7 +18,7 @@ function getSecret(): string {
 }
 
 export function signAccessToken(payload: AccessTokenPayload): string {
-  return jwt.sign(payload, getSecret(), { expiresIn: ACCESS_TOKEN_TTL });
+  return jwt.sign({ sub: payload.sub, fullName: payload.fullName }, getSecret(), { expiresIn: ACCESS_TOKEN_TTL });
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {

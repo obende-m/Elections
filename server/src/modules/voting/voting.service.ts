@@ -4,15 +4,19 @@ import { writeAuditLog } from '../../lib/audit';
 import { generateVoteReferenceNumber } from '../../lib/voteReference';
 import { getValidToken, lockVoterRow } from '../voters/voter.service';
 import { applyScheduledTransition } from '../../lib/election';
-import { recordVoteInTallies } from '../analytics/analytics.service';
+import { recordBallotParticipation, recordVoteInTallies } from '../analytics/analytics.service';
+import { countIfBatchReady, enqueueBallot } from '../../lib/ballotBox';
+import { assertBallotAccess } from './otp.service';
+import { readElectionSettings } from '../../lib/electionSettings';
+import { formatInZone, zoneName } from '../../lib/locale';
 import type { CastVoteInput, VoteRecordsQuery } from './voting.validation';
 import type { Actor } from '../../lib/actor';
 
-/** "Voting has not opened yet. It opens on Friday, 20 November 2026 at 9:00 am (Nigeria time)." when it's still to come. */
-export function notOpenMessage(election: { status: string; startTime: Date | null }, now = new Date()): string {
+/** "Voting has not opened yet. It opens on Friday 20 November 2026 at 09:00 (West Africa Standard Time)." in the organisation's zone. */
+export function notOpenMessage(election: { status: string; startTime: Date | null }, timeZone = 'UTC', now = new Date()): string {
   if (election.status === 'DRAFT' && election.startTime && election.startTime > now) {
-    const opens = election.startTime.toLocaleString('en-NG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Lagos' });
-    return `Voting has not opened yet. It opens on ${opens} (Nigeria time). Please come back then with this same link.`;
+    const opens = formatInZone(election.startTime, timeZone, { dateStyle: 'full', timeStyle: 'short' });
+    return `Voting has not opened yet. It opens on ${opens} (${zoneName(timeZone, election.startTime)}). Please come back then with this same link.`;
   }
   return 'Voting is not currently open for this election.';
 }
@@ -26,7 +30,7 @@ export async function getBallot(rawToken: string, req?: import('express').Reques
     await prisma.election.findUniqueOrThrow({ where: { id: token.electionId } })
   );
   if (election.status !== 'ACTIVE') {
-    throw new AppError(notOpenMessage(election), 409);
+    throw new AppError(notOpenMessage(election, token.organization.timezone), 409);
   }
   if (election.isLocked) {
     throw new AppError('This election is locked. Voting is temporarily unavailable.', 423);
@@ -34,6 +38,8 @@ export async function getBallot(rawToken: string, req?: import('express').Reques
   if (!token.voter.isActive) {
     throw new AppError('This voter account is not active. Please contact the Electoral Committee.', 403);
   }
+  // Phone verification, when the election requires it: the link alone is not enough (D-010).
+  assertBallotAccess(token, election.settings, req);
 
   const positions = await prisma.position.findMany({
     where: { electionId: token.electionId },
@@ -46,8 +52,10 @@ export async function getBallot(rawToken: string, req?: import('express').Reques
     },
   });
 
+  const settings = readElectionSettings(election.settings);
   return {
-    election: { id: election.id, title: election.title, year: election.year },
+    election: { id: election.id, title: election.title, year: election.year, instructions: settings.voterInstructions, ballotSecrecy: settings.ballotSecrecy },
+    organization: { name: token.organization.name, logoUrl: token.organization.logoUrl },
     positions,
   };
 }
@@ -65,7 +73,7 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
     await prisma.election.findUniqueOrThrow({ where: { id: token.electionId } })
   );
   if (election.status !== 'ACTIVE') {
-    throw new AppError(notOpenMessage(election), 409);
+    throw new AppError(notOpenMessage(election, token.organization.timezone), 409);
   }
   if (election.isLocked) {
     throw new AppError('This election is locked. Voting is temporarily unavailable.', 423);
@@ -73,6 +81,8 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
   if (!token.voter.isActive) {
     throw new AppError('This voter account is not active. Please contact the Electoral Committee.', 403);
   }
+  // Phone verification, when the election requires it: the link alone is not enough (D-010).
+  assertBallotAccess(token, election.settings, req);
 
   const positions = await prisma.position.findMany({
     where: { electionId: token.electionId },
@@ -109,10 +119,13 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
   }
 
   const castAt = new Date();
-  const referenceNumber = generateVoteReferenceNumber();
+  const settings = readElectionSettings(election.settings);
+  const secret = settings.ballotSecrecy === 'SECRET';
+  const referenceNumber = generateVoteReferenceNumber(settings.receiptPrefix);
   const voteRows = input.selections.flatMap((selection) =>
     selection.candidateIds.map((candidateId) => ({
       electionId: token.electionId,
+      organizationId: token.organizationId,
       positionId: selection.positionId,
       candidateId,
       voterId: token.voterId,
@@ -161,13 +174,19 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
       data: { status: 'REVOKED', revokedAt: castAt },
     });
 
-    if (voteRows.length > 0) {
-      await tx.vote.createMany({ data: voteRows });
-    }
-
     await tx.voter.update({ where: { id: token.voterId }, data: { votingStatus: 'VOTED' } });
 
-    await recordVoteInTallies(tx, token.electionId, { candidateIds, abstainedPositionIds, castAt });
+    if (secret) {
+      // SECRET: only participation is recorded here. The choices go into the sealed ballot box and become
+      // anonymous votes in a later, separate counting transaction (lib/ballotBox.ts, D-022).
+      await enqueueBallot(tx, { id: token.electionId, organizationId: token.organizationId }, { referenceNumber, selections: input.selections });
+      await recordBallotParticipation(tx, token.electionId, castAt);
+    } else {
+      if (voteRows.length > 0) {
+        await tx.vote.createMany({ data: voteRows });
+      }
+      await recordVoteInTallies(tx, token.electionId, { candidateIds, abstainedPositionIds, castAt });
+    }
     // maxWait: when many voters submit at once, wait in the connection queue rather than failing with
     // "Unable to start a transaction in the given time" (Prisma's default is only 2 s). A failed start
     // consumes nothing - the token stays valid - but waiting is a far better voter experience.
@@ -181,9 +200,12 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
     targetType: 'VOTING_TOKEN',
     targetId: token.id,
     electionId: token.electionId,
-    metadata: { referenceNumber, positionsVoted: input.selections.filter((s) => s.candidateIds.length > 0).length },
+    // A secret ballot's audit row records only that this voter voted: no receipt, no count of positions chosen.
+    metadata: secret ? { ballotSecrecy: 'SECRET' } : { referenceNumber, positionsVoted: input.selections.filter((s) => s.candidateIds.length > 0).length },
     req,
   });
+
+  if (secret) await countIfBatchReady({ id: token.electionId, organizationId: token.organizationId });
 
   return { referenceNumber };
 }
@@ -194,6 +216,10 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
 // ---------------------------------------------------------------------------
 
 export async function listVoteRecords(electionId: string, query: VoteRecordsQuery) {
+  const election = await prisma.election.findUniqueOrThrow({ where: { id: electionId }, select: { settings: true } });
+  if (readElectionSettings(election.settings).ballotSecrecy === 'SECRET') {
+    throw new AppError('This is a secret-ballot election: individual vote records do not exist.', 409);
+  }
   const reference = query.search ? normalizeReference(query.search) : '';
   const where = {
     electionId,
@@ -227,8 +253,8 @@ export async function listVoteRecords(electionId: string, query: VoteRecordsQuer
   return {
     records: votes.map((v) => ({
       id: v.id,
-      voterName: v.voter.fullName,
-      membershipNumber: v.voter.membershipNumber,
+      voterName: v.voter?.fullName ?? null,
+      membershipNumber: v.voter?.membershipNumber ?? null,
       position: v.position.title,
       candidate: v.candidate.name,
       castAt: v.castAt,
@@ -241,8 +267,8 @@ export async function listVoteRecords(electionId: string, query: VoteRecordsQuer
 }
 
 /**
- * Receipt numbers as voters read them out: any case, spaces or missing dashes. "ida 7kq4m2xp9hta"
- * becomes "IDA-7KQ4-M2XP-9HTA"; anything that isn't a whole receipt is returned upper-cased with
+ * Receipt numbers as voters read them out: any case, spaces or missing dashes. "hss 7kq4m2xp9hta"
+ * becomes "HSS-7KQ4-M2XP-9HTA"; anything that isn't a whole receipt is returned upper-cased with
  * spaces removed, so partial searches still work.
  */
 export function normalizeReference(input: string): string {
@@ -254,6 +280,8 @@ export function normalizeReference(input: string): string {
 
 export interface ReceiptCheck {
   found: boolean;
+  /** Secret-ballot receipt: no voter, time or link history exists to show. */
+  secret?: boolean;
   referenceNumber: string;
   election?: { id: string; title: string; year: number; isCurrent: boolean };
   voter?: { fullName: string; membershipNumber: string };
@@ -278,14 +306,22 @@ export interface ReceiptCheck {
  */
 export async function verifyReceipt(currentElectionId: string, rawReference: string, actor: Actor, req?: import('express').Request): Promise<ReceiptCheck> {
   const referenceNumber = normalizeReference(rawReference);
+  // Only this election's ballots: a receipt from any other election (or organisation) is "not found".
   const votes = await prisma.vote.findMany({
-    where: { referenceNumber },
+    where: { referenceNumber, electionId: currentElectionId },
     select: { electionId: true, voterId: true, positionId: true, castAt: true },
   });
 
   let result: ReceiptCheck = { found: false, referenceNumber };
-  if (votes.length > 0) {
-    const { electionId, voterId } = votes[0];
+  if (votes.length > 0 && votes[0].voterId === null) {
+    // Secret ballot: the receipt is genuine and was counted; nothing about who cast it exists to show.
+    const election = await prisma.election.findUniqueOrThrow({ where: { id: currentElectionId }, select: { id: true, title: true, year: true } });
+    const positionCount = await prisma.position.count({ where: { electionId: currentElectionId } });
+    const contestsVoted = new Set(votes.map((v) => v.positionId)).size;
+    result = { found: true, secret: true, referenceNumber, election: { ...election, isCurrent: true }, contestsVoted, contestsAbstained: Math.max(0, positionCount - contestsVoted) };
+  } else if (votes.length > 0) {
+    const { electionId } = votes[0];
+    const voterId = votes[0].voterId!;
     const castAt = votes.reduce((min, v) => (v.castAt < min ? v.castAt : min), votes[0].castAt);
     const [election, voter, positionCount, tokens] = await Promise.all([
       prisma.election.findUniqueOrThrow({ where: { id: electionId }, select: { id: true, title: true, year: true } }),

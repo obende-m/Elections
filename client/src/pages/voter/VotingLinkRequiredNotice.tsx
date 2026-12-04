@@ -16,7 +16,7 @@ export function VotingLinkRequiredNotice() {
           How voting works
         </Link>
       }
-      aside={{ title: "Can't find your link?", body: 'Contact the IDA Electoral Committee — they can resend it or issue a new one.' }}
+      aside={{ title: "Can't find your link?", body: 'Contact your electoral committee — they can resend it or issue a new one.' }}
     >
       Voting is only available through the private link the Electoral Committee sent you. If you closed this page part-way, open that link again — your choices are kept on this device until you cast your vote.
     </StatusScreen>

@@ -62,7 +62,7 @@ export function TokenEntryPage() {
             </Button>
           ) : undefined
         }
-        aside={{ title: 'Need help?', body: 'If you believe this is a mistake, contact the IDA Electoral Committee. They can check your link or issue a new one.' }}
+        aside={{ title: 'Need help?', body: 'If you believe this is a mistake, contact your electoral committee. They can check your link or issue a new one.' }}
       >
         {error.message}
       </StatusScreen>

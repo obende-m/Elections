@@ -3,6 +3,8 @@ import ExcelJS from 'exceljs';
 import { prisma } from '../../lib/prisma';
 import { writeAuditLog } from '../../lib/audit';
 import { assertElectionNotLocked } from '../../lib/electionLock';
+import { organizationIdOfElection } from '../../lib/organization';
+import { readElectionSettings } from '../../lib/electionSettings';
 import type { Actor } from './voter.service';
 
 interface RawRow {
@@ -43,8 +45,21 @@ const HEADER_ALIASES: Record<string, keyof ParsedRow | 'skip'> = {
   'email address': 'email',
   email: 'email',
   ward: 'ward',
+  group: 'ward',
   status: 'isActive',
 };
+
+/**
+ * The election's own labels are accepted as column headers too (e.g. "Student ID", "Class"), so a
+ * school can upload a sheet in its own words. Built per import from ElectionSettings.
+ */
+function aliasesFor(labels: { voterIdLabel: string; voterGroupLabel: string | null }): Record<string, keyof ParsedRow | 'skip'> {
+  return {
+    ...HEADER_ALIASES,
+    [normalizeHeader(labels.voterIdLabel)]: 'membershipNumber',
+    ...(labels.voterGroupLabel ? { [normalizeHeader(labels.voterGroupLabel)]: 'ward' as const } : {}),
+  };
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -96,10 +111,10 @@ function coerceIsActive(value: unknown): boolean {
   return !['inactive', 'false', '0', 'no'].includes(normalized);
 }
 
-function parseRow(raw: RawRow, rowNumber: number): { row?: ParsedRow; error?: string } {
+function parseRow(raw: RawRow, rowNumber: number, aliases: Record<string, keyof ParsedRow | 'skip'> = HEADER_ALIASES, idLabel = 'membership number'): { row?: ParsedRow; error?: string } {
   const mapped: Partial<ParsedRow> = {};
   for (const [key, value] of Object.entries(raw)) {
-    const field = HEADER_ALIASES[normalizeHeader(key)];
+    const field = aliases[normalizeHeader(key)];
     if (!field || field === 'skip') continue;
     if (field === 'isActive') {
       mapped.isActive = coerceIsActive(value);
@@ -111,7 +126,7 @@ function parseRow(raw: RawRow, rowNumber: number): { row?: ParsedRow; error?: st
   const membershipNumber = mapped.membershipNumber?.trim();
   const fullName = mapped.fullName?.trim();
 
-  if (!membershipNumber) return { error: 'Missing membership number' };
+  if (!membershipNumber) return { error: `Missing ${idLabel}` };
   if (!fullName) return { error: 'Missing full name' };
   if (mapped.email && !EMAIL_RE.test(mapped.email)) return { error: `Invalid email: ${mapped.email}` };
 
@@ -140,6 +155,9 @@ export async function importVoters(
   req?: import('express').Request
 ): Promise<ImportReport> {
   await assertElectionNotLocked(electionId);
+  const organizationId = await organizationIdOfElection(electionId);
+  const settings = readElectionSettings((await prisma.election.findUniqueOrThrow({ where: { id: electionId }, select: { settings: true } })).settings);
+  const aliases = aliasesFor(settings);
 
   const isExcel = /\.xlsx$/i.test(file.originalname) || file.mimetype.includes('sheet');
   const rawRows = isExcel ? await rowsFromExcel(file.buffer) : rowsFromCsv(file.buffer);
@@ -149,7 +167,7 @@ export async function importVoters(
 
   for (let i = 0; i < rawRows.length; i++) {
     const rowNumber = i + 2; // account for the header row
-    const { row, error } = parseRow(rawRows[i], rowNumber);
+    const { row, error } = parseRow(rawRows[i], rowNumber, aliases, settings.voterIdLabel.toLowerCase());
 
     if (error || !row) {
       report.invalid.push({ row: rowNumber, reason: error ?? 'Invalid row' });
@@ -170,6 +188,7 @@ export async function importVoters(
       await prisma.voter.create({
         data: {
           electionId,
+          organizationId,
           membershipNumber: row.membershipNumber,
           fullName: row.fullName,
           email: row.email,

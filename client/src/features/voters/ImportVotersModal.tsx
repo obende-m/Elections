@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, FormError, Icon, Modal } from '../../components/ui';
 import { useImportVoters } from './useVoters';
+import { useElectionSettings } from '../elections/useElection';
 import type { ImportReport } from './types';
 
 export interface ImportVotersModalProps {
@@ -19,6 +20,7 @@ const REPORT_ROWS: { key: ReportListKey; label: string; tone: string }[] = [
 ];
 
 export function ImportVotersModal({ open, onClose }: ImportVotersModalProps) {
+  const settings = useElectionSettings();
   const [file, setFile] = useState<File | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,8 +50,9 @@ export function ImportVotersModal({ open, onClose }: ImportVotersModalProps) {
       {!report ? (
         <div className="space-y-6">
           <p className="text-body-md text-secondary">
-            Upload a CSV or Excel file with columns for Membership Number, Full Name, Phone Number, Email Address
-            (optional), and Status (Active/Inactive). Existing membership numbers will be updated; new ones will be added.
+            Upload a CSV or Excel file with columns for {settings.voterIdLabel}, Full Name, Phone Number, Email Address (optional)
+            {settings.voterGroupLabel ? `, ${settings.voterGroupLabel}` : ''} and Status (Active/Inactive). Rows whose {settings.voterIdLabel.toLowerCase()} already
+            exists are updated; new ones are added.
           </p>
           <button
             type="button"

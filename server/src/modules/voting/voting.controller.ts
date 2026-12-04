@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-import { getCurrentElection } from '../../lib/election';
 import { actorFromRequest } from '../../lib/actor';
 import * as votingService from './voting.service';
 import type { CastVoteInput, VoteRecordsQuery } from './voting.validation';
@@ -15,7 +14,7 @@ export async function castVote(req: Request, res: Response) {
 }
 
 export async function listVoteRecords(req: Request, res: Response) {
-  const election = await getCurrentElection();
+  const election = req.election!;
   const query = req.query as unknown as VoteRecordsQuery;
   const result = await votingService.listVoteRecords(election.id, query);
   await votingService.logVoteRecordsAccess(election.id, actorFromRequest(req), query, req);
@@ -23,6 +22,6 @@ export async function listVoteRecords(req: Request, res: Response) {
 }
 
 export async function verifyReceipt(req: Request, res: Response) {
-  const election = await getCurrentElection();
+  const election = req.election!;
   res.json(await votingService.verifyReceipt(election.id, String(req.params.reference), actorFromRequest(req), req));
 }

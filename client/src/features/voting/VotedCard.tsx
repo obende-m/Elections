@@ -5,13 +5,16 @@ import { drawVotedCard } from './drawVotedCard';
 interface Props {
   fullName: string | null;
   electionLabel: string;
+  organizationName: string | null;
+  timeZone: string;
+  logoUrl?: string | null;
 }
 
 /**
  * Shareable "I have voted" card shown after a confirmed ballot. Made on the device (nothing is
  * uploaded) and holds no reference number or choices, so it is safe to post in a group.
  */
-export function VotedCard({ fullName, electionLabel }: Props) {
+export function VotedCard({ fullName, electionLabel, organizationName, timeZone, logoUrl = null }: Props) {
   const { toast } = useToast();
   const [showName, setShowName] = useState(Boolean(fullName));
   const [card, setCard] = useState<{ blob: Blob; url: string } | null>(null);
@@ -21,7 +24,7 @@ export function VotedCard({ fullName, electionLabel }: Props) {
   useEffect(() => {
     let cancelled = false;
     let url: string | null = null;
-    drawVotedCard({ name: showName ? fullName : null, electionLabel, date })
+    drawVotedCard({ name: showName ? fullName : null, electionLabel, date, organizationName, timeZone, logoUrl })
       .then((blob) => {
         if (cancelled) return;
         url = URL.createObjectURL(blob);
@@ -33,11 +36,11 @@ export function VotedCard({ fullName, electionLabel }: Props) {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [showName, fullName, electionLabel, date]);
+  }, [showName, fullName, electionLabel, date, organizationName, timeZone, logoUrl]);
 
   if (failed) return null;
 
-  const fileName = 'I-have-voted-IDA.png';
+  const fileName = 'I-have-voted.png';
   const shareText = `I have voted in the ${electionLabel}. Have you voted yet? Use the personal voting link sent to you.`;
 
   const download = () => {
@@ -74,7 +77,7 @@ export function VotedCard({ fullName, electionLabel }: Props) {
           <p className="eyebrow">Encourage others</p>
           <h2 className="font-serif text-[1.5rem] sm:text-[1.75rem] leading-tight mt-2">Tell the group you have voted</h2>
           <p className="mt-3 text-[0.9375rem] text-secondary">
-            Share this card in your IDA groups to remind other members to vote. It does not show your reference number or who you voted for.
+            Share this card in your groups to remind other members to vote. It does not show your reference number or who you voted for.
           </p>
           {fullName && (
             <label className="mt-4 flex items-center gap-2.5 text-[0.9375rem] cursor-pointer select-none">

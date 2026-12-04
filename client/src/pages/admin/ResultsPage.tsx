@@ -1,4 +1,5 @@
 import { Badge, Button, Card, CardHeader, CardTitle, ErrorState, Icon, PageHeader, PageSkeleton, RadialProgress } from '../../components/ui';
+import { SecretBallotNotice } from '../../features/analytics/SecretBallotNotice';
 import { useAnalytics } from '../../features/analytics/useAnalytics';
 import { getPositionOutcome, type PositionResult } from '../../features/analytics/types';
 import { cn } from '../../lib/cn';
@@ -73,6 +74,11 @@ function ContestResult({ position, index }: { position: PositionResult; index: n
       )}
       <p className="mt-2 text-[0.75rem] text-secondary">
         Abstentions: <span className="tabular">{position.abstentions.toLocaleString()}</span>
+        {position.turnoutPct !== undefined && (
+          <>
+            {' '}· Position turnout: <span className="tabular">{position.turnoutPct}%</span> of registered voters (<span className="tabular">{(position.ballotsWithChoice ?? 0).toLocaleString()}</span> ballots chose someone)
+          </>
+        )}
       </p>
     </section>
   );
@@ -99,6 +105,7 @@ export function ResultsPage() {
           </Button>
         }
       />
+      <SecretBallotNotice analytics={analytics} />
 
       {isLoading ? (
         <PageSkeleton />
@@ -152,6 +159,18 @@ export function ResultsPage() {
                       <dd className="mt-1 font-serif text-[1.5rem] tabular">{analytics.registeredVoters.toLocaleString()}</dd>
                     </div>
                   </dl>
+                  {analytics.eligibleVoters !== undefined && (
+                    <dl className="w-full grid grid-cols-2 border-t border-outline-variant pt-4 text-center">
+                      <div>
+                        <dt className="eyebrow">Eligible</dt>
+                        <dd className="mt-1 font-serif text-[1.25rem] tabular">{analytics.eligibleVoters.toLocaleString()}</dd>
+                      </div>
+                      <div className="border-l border-outline-variant">
+                        <dt className="eyebrow">Not voted</dt>
+                        <dd className="mt-1 font-serif text-[1.25rem] tabular">{(analytics.eligibleNotVoted ?? 0).toLocaleString()}</dd>
+                      </div>
+                    </dl>
+                  )}
                 </div>
               </Card>
               <LinksCard links={analytics.links} showManage={false} />

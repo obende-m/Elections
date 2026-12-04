@@ -47,43 +47,12 @@ export function useSetVoterActive() {
   });
 }
 
-export function useIssueToken() {
-  const invalidate = useInvalidateVoters();
-  return useMutation({ mutationFn: (id: string) => votersApi.issueToken(id), onSuccess: invalidate });
-}
-
 export function useRevokeToken() {
   const invalidate = useInvalidateVoters();
   return useMutation({ mutationFn: (id: string) => votersApi.revokeToken(id), onSuccess: invalidate });
 }
 
-export function useReplaceToken() {
-  const invalidate = useInvalidateVoters();
-  return useMutation({ mutationFn: (id: string) => votersApi.replaceToken(id), onSuccess: invalidate });
-}
-
 export function useImportVoters() {
   const invalidate = useInvalidateVoters();
   return useMutation({ mutationFn: (file: File) => votersApi.import(file), onSuccess: invalidate });
-}
-
-/** Which channels the server can send on automatically (Twilio). WhatsApp 'off' / sms false hides that action. */
-export function useMessagingStatus() {
-  return useQuery({ queryKey: [VOTERS_KEY, 'messaging-status'], queryFn: () => votersApi.messagingStatus(), staleTime: 5 * 60_000 });
-}
-
-export function useSendInvite() {
-  const invalidate = useInvalidateVoters();
-  return useMutation({
-    mutationFn: ({ id, channel }: { id: string; channel: 'whatsapp' | 'sms' }) =>
-      channel === 'sms' ? votersApi.sendSms(id) : votersApi.sendWhatsapp(id),
-    // A sent message flips the row to "Link sent"; a failed one is logged too, so refresh either way.
-    onSettled: invalidate,
-  });
-}
-
-/** The admin confirms they sent the link from their own phone's SMS app. */
-export function useMarkSentFromMyPhone() {
-  const invalidate = useInvalidateVoters();
-  return useMutation({ mutationFn: (id: string) => votersApi.markSentFromMyPhone(id), onSuccess: invalidate });
 }

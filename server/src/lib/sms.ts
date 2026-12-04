@@ -1,4 +1,5 @@
 import twilio from 'twilio';
+import { formatInZone } from './locale';
 import { envValue, TwilioSendError, type InviteDetails, type SendResult } from './whatsapp';
 
 /**
@@ -31,7 +32,7 @@ export function getSmsConfig(env: NodeJS.ProcessEnv = process.env): SmsConfig | 
     apiKeySid: TWILIO_API_KEY_SID,
     apiKeySecret: TWILIO_API_KEY_SECRET,
     from: TWILIO_SMS_FROM,
-    statusCallback: env.PUBLIC_SERVER_URL ? `${env.PUBLIC_SERVER_URL.replace(/\/$/, '')}/api/twilio/status` : undefined,
+    statusCallback: env.PUBLIC_SERVER_URL ? `${env.PUBLIC_SERVER_URL.replace(/\/$/, '')}/api/webhooks/twilio/status` : undefined,
   };
 }
 
@@ -57,9 +58,9 @@ export function toPlainSmsText(value: string): string {
     .trim();
 }
 
-function formatClosesShort(endTime: Date | null): string | null {
+function formatClosesShort(endTime: Date | null, timeZone: string): string | null {
   if (!endTime || Number.isNaN(endTime.getTime())) return null;
-  return endTime.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Africa/Lagos' });
+  return formatInZone(endTime, timeZone, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 /**
@@ -70,12 +71,24 @@ function formatClosesShort(endTime: Date | null): string | null {
 export function inviteSmsText(d: InviteDetails): string {
   const firstName = toPlainSmsText(d.fullName.split(/\s+/).filter(Boolean)[0] || 'Member') || 'Member';
   const title = toPlainSmsText(d.electionTitle || '');
-  const closes = formatClosesShort(d.endTime);
+  const closes = formatClosesShort(d.endTime, d.timeZone);
+  const short = toPlainSmsText(d.shortName || '');
+  const link = short ? `${short} voting link` : 'voting link';
+
+  if (d.kind === 'REMINDER') {
+    // Reminders carry a fresh link (the old one stops working), so the text must say it replaces it.
+    const options = [
+      ...(closes ? [`Reminder ${firstName}: new ${link} (replaces any earlier one):\n${d.votingLink}\nWorks once. Closes ${closes}.`] : []),
+      `Reminder ${firstName}: new ${link} (replaces any earlier one):\n${d.votingLink}\nWorks once.`,
+      `Reminder: new ${link}:\n${d.votingLink}\nWorks once.`,
+    ];
+    return options.find((t) => t.length <= SMS_ONE_PART) ?? options[options.length - 1];
+  }
 
   const onePart = [
-    ...(closes ? [`${firstName}, your IDA voting link:\n${d.votingLink}\nWorks once. Do not share. Closes ${closes}.`] : []),
-    `Dear ${firstName}, your IDA voting link:\n${d.votingLink}\nWorks once. Do not share.`,
-    `Your IDA voting link:\n${d.votingLink}\nWorks once. Do not share.`,
+    ...(closes ? [`${firstName}, your ${link}:\n${d.votingLink}\nWorks once. Do not share. Closes ${closes}.`] : []),
+    `Dear ${firstName}, your ${link}:\n${d.votingLink}\nWorks once. Do not share.`,
+    `Your ${link}:\n${d.votingLink}\nWorks once. Do not share.`,
   ];
   const fit = onePart.find((text) => text.length <= SMS_ONE_PART);
   if (fit) return fit;
@@ -85,7 +98,7 @@ export function inviteSmsText(d: InviteDetails): string {
       `Dear ${firstName}, your personal voting link${withTitle && title ? ` for the ${title}` : ''}:`,
       d.votingLink,
       `It works once. Do not share it.${withCloses && closes ? ` Closes ${closes}.` : ''}`,
-      '- IDA Electoral Committee',
+      `- ${short || 'The'} Electoral Committee`,
     ].join('\n');
 
   for (const [withTitle, withCloses] of [[true, true], [true, false], [false, false]] as const) {
@@ -102,6 +115,17 @@ function clientFor(config: SmsConfig) {
     cachedClient = { key, client: twilio(config.apiKeySid, config.apiKeySecret, { accountSid: config.accountSid }) };
   }
   return cachedClient.client;
+}
+
+/** A plain text SMS (verification codes). The text is never logged. */
+export async function sendSmsText(config: SmsConfig, toE164Number: string, body: string): Promise<SendResult> {
+  try {
+    const message = await clientFor(config).messages.create({ from: config.from, to: toE164Number, body: toPlainSmsText(body), smartEncoded: true });
+    return { sid: message.sid, status: message.status };
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err && err.code != null ? String((err as { code: unknown }).code) : null;
+    throw new TwilioSendError(err instanceof Error ? err.message : 'Unknown Twilio error', code);
+  }
 }
 
 export async function sendSmsInvite(config: SmsConfig, toE164Number: string, details: InviteDetails): Promise<SendResult> {

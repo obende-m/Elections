@@ -1,5 +1,14 @@
 # Deployment
 
+> **Platform note (2026-11-23):** this guide came over from the original IDA system. Its hosting steps still apply,
+> **but use a new Supabase project, Render service (`election-platform-server`) and Vercel project, never IDA's.**
+> Roles have changed:
+> - `SEED_ADMIN_*` now creates the first **platform** super admin, once (see `server/prisma/seed.ts`).
+> - Organisations, their owners and committees are managed in the app.
+> - "Super Admin" below means an organisation owner or committee chair.
+>
+> See `docs/ARCHITECTURE.md` and `docs/PROGRESS.md`. A platform-specific deployment guide replaces this before any hosted demo.
+
 Stack: **Vercel** (frontend), **Render** (backend), **Supabase** (Postgres + Storage). No custom
 domain yet — deploying on default `*.vercel.app` / `*.onrender.com` domains, which are cross-site
 from each other. That's handled by `COOKIE_SAME_SITE=none` (see `server/.env.example` and

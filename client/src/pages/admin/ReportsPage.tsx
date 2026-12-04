@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Icon, PageHeader, useToast } from '../../components/ui';
-import { reportsApi, type ReportFormat, type ReportType } from '../../features/reports/reportsApi';
+import { Badge, Button, Card, CardHeader, CardTitle, DataTable, Icon, PageHeader, useToast, type DataTableColumn } from '../../components/ui';
+import { reportsApi, useCertifiedResults, type CertifiedResultRecord, type ReportFormat, type ReportType } from '../../features/reports/reportsApi';
+import { useWorkspace } from '../../features/workspace/WorkspaceContext';
 import { cn } from '../../lib/cn';
 
 const REPORTS: { type: ReportType; title: string; description: string; icon: string }[] = [
@@ -19,6 +20,7 @@ const FORMATS: { format: ReportFormat; label: string; hint: string }[] = [
 /** Report catalogue as an editorial ruled list: each report, its purpose, and its export formats. */
 export function ReportsPage() {
   const { toast } = useToast();
+  const { can } = useWorkspace();
   const [downloading, setDownloading] = useState<string | null>(null);
 
   const download = async (type: ReportType, format: ReportFormat) => {
@@ -78,6 +80,77 @@ export function ReportsPage() {
           </li>
         ))}
       </ol>
+      {can('results.view') && <CertifiedRecords />}
     </>
+  );
+}
+
+/** Every election of this organisation whose results were certified at close, with its official results PDF. */
+function CertifiedRecords() {
+  const { toast } = useToast();
+  const { data, isLoading, isError, error, refetch } = useCertifiedResults();
+  const [busy, setBusy] = useState<string | null>(null);
+  const download = async (r: CertifiedResultRecord) => {
+    setBusy(r.electionId);
+    try {
+      await reportsApi.downloadOfficialResults(r.electionId, r.title);
+    } catch (err) {
+      toast({ title: 'Could not download the results', description: err instanceof Error ? err.message : undefined, variant: 'error' });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const columns: DataTableColumn<CertifiedResultRecord>[] = [
+    {
+      key: 'election',
+      header: 'Election',
+      render: (r) => (
+        <div>
+          <p className="font-medium">{r.title}</p>
+          <p className="text-[0.8125rem] text-secondary">
+            {r.year} · {r.positions} position{r.positions === 1 ? '' : 's'} · {r.ballotSecrecy === 'SECRET' ? 'secret ballot' : 'open ballot'}
+          </p>
+        </div>
+      ),
+    },
+    { key: 'turnout', header: 'Turnout', render: (r) => <span className="tabular">{r.ballotsCast.toLocaleString()} of {r.registeredVoters.toLocaleString()} ({r.turnoutPct}%)</span> },
+    {
+      key: 'certified',
+      header: 'Certified',
+      render: (r) => (
+        <div className="text-[0.8125rem]">
+          <p className="tabular">{new Date(r.certifiedAt).toLocaleString()}</p>
+          <p className="text-secondary">{r.certifiedBy ?? 'Closed automatically at the scheduled end'}</p>
+        </div>
+      ),
+    },
+    { key: 'status', header: '', render: (r) => <Badge variant={r.status === 'ARCHIVED' ? 'neutral' : 'success'}>{r.status === 'ARCHIVED' ? 'Archived' : 'Certified'}</Badge> },
+    {
+      key: 'actions',
+      header: '',
+      align: 'right',
+      render: (r) => (
+        <Button size="sm" variant="secondary" leftIcon="download" loading={busy === r.electionId} disabled={Boolean(busy)} onClick={() => void download(r)}>
+          Official results
+        </Button>
+      ),
+    },
+  ];
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader>
+        <CardTitle kicker="Certification">Certified result records</CardTitle>
+      </CardHeader>
+      <DataTable
+        columns={columns}
+        rows={data?.records ?? []}
+        rowKey={(r) => r.electionId}
+        label="Certified result records"
+        emptyMessage="No election has been closed and certified yet. Results are certified automatically when an election closes."
+        isLoading={isLoading}
+        error={isError ? error : undefined}
+        onRetry={() => refetch()}
+      />
+    </Card>
   );
 }

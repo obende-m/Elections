@@ -4,6 +4,7 @@ export { VoterLayout } from '../../layouts/VoterLayout';
 export { WelcomePage } from './WelcomePage';
 export { TokenEntryPage } from './TokenEntryPage';
 export { VerifyPage } from './VerifyPage';
+export { OtpPage } from './OtpPage';
 export { SelectCandidatePage } from './SelectCandidatePage';
 export { ReviewPage } from './ReviewPage';
 export { SuccessPage } from './SuccessPage';

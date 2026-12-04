@@ -16,6 +16,10 @@ export interface PositionResult {
   runnerUp: CandidateResult | null;
   /** True when two or more candidates are level at the winning position; `winner` should not be shown as a single winner. */
   tied?: boolean;
+  /** Counted ballots that chose at least one candidate here. */
+  ballotsWithChoice?: number;
+  /** Position-level turnout: ballotsWithChoice as a share of registered voters. */
+  turnoutPct?: number;
 }
 
 export interface TimelinePoint {
@@ -46,6 +50,9 @@ export interface LinkStats {
 
 export interface ElectionAnalytics {
   schemaVersion: number;
+  ballotSecrecy?: 'OPEN' | 'SECRET';
+  /** Secret ballots cast but not yet counted (counted in batches of at least five, and at close). */
+  pendingBallots?: number;
   election: {
     id: string;
     title: string;
@@ -55,6 +62,10 @@ export interface ElectionAnalytics {
     endTime: string | null;
   };
   registeredVoters: number;
+  /** Active voters (allowed to vote). Absent on results certified before eligibility was recorded. */
+  eligibleVoters?: number;
+  /** Active voters who have not voted yet. */
+  eligibleNotVoted?: number;
   ballotsCast: number;
   abstainedVoters: number;
   turnoutPct: number;

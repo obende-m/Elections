@@ -3,6 +3,16 @@ import { hashPassword } from '../src/lib/password';
 
 const prisma = new PrismaClient();
 
+/**
+ * Bootstraps the platform's FIRST PLATFORM_SUPER_ADMIN from SEED_ADMIN_* — and only the first. It runs
+ * on every deploy, so it must be idempotent and must never escalate anyone later:
+ *  - a platform super admin already exists -> change nothing, whatever SEED_ADMIN_EMAIL now says
+ *    (editing an env var must not mint a new super admin; further staff are granted in-app);
+ *  - none exists and no account has that email -> create it as PLATFORM_SUPER_ADMIN;
+ *  - none exists and the account exists (e.g. a freshly migrated copy of the original system) -> grant it.
+ * The password of an existing account is never touched. A platform super admin manages organisations;
+ * it has no access to any organisation's elections unless it is also made a member of it (D-006).
+ */
 async function main() {
   const email = process.env.SEED_ADMIN_EMAIL;
   const fullName = process.env.SEED_ADMIN_NAME;
@@ -12,18 +22,23 @@ async function main() {
     throw new Error('SEED_ADMIN_EMAIL, SEED_ADMIN_NAME, and SEED_ADMIN_PASSWORD must be set to seed the bootstrap admin.');
   }
 
-  const passwordHash = await hashPassword(password);
+  const superAdmins = await prisma.user.count({ where: { platformRole: 'PLATFORM_SUPER_ADMIN' } });
+  if (superAdmins > 0) {
+    console.log('Platform super admin already bootstrapped; nothing to do.');
+    return;
+  }
 
-  // SUPER_ADMIN: the platform requires at least one account able to unlock a locked election;
-  // this bootstrap account is it. Additional ADMIN accounts are created by the Super Admin
-  // once a user-management screen exists.
-  const admin = await prisma.user.upsert({
-    where: { email },
-    update: {},
-    create: { email, fullName, passwordHash, role: 'SUPER_ADMIN' },
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    await prisma.user.update({ where: { id: existing.id }, data: { platformRole: 'PLATFORM_SUPER_ADMIN' } });
+    console.log(`No platform super admin existed; granted to ${existing.email}`);
+    return;
+  }
+
+  const admin = await prisma.user.create({
+    data: { email, fullName, passwordHash: await hashPassword(password), platformRole: 'PLATFORM_SUPER_ADMIN' },
   });
-
-  console.log(`Bootstrap super admin ready: ${admin.email}`);
+  console.log(`Bootstrap platform super admin created: ${admin.email}`);
 }
 
 main()

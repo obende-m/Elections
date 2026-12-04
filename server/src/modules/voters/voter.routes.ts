@@ -1,40 +1,34 @@
 import { Router } from 'express';
 import * as voterController from './voter.controller';
 import { validateBody, validateQuery } from '../../middleware/validate';
-import { requireAuth, requireRole } from '../../middleware/auth.middleware';
 import { votingTokenLimiter } from '../../middleware/rateLimiter';
 import { uploadSpreadsheet } from '../../middleware/upload';
 import { asyncHandler } from '../../lib/asyncHandler';
+import { requireOrgPermission } from '../organizations/org.middleware';
 import { createVoterSchema, listVotersQuerySchema, updateVoterSchema } from './voter.validation';
 
+/** Public, mounted at /api/voters: a voter opening their personal /vote/:token link. No admin session involved. */
+export const voterPublicRouter = Router();
+voterPublicRouter.get('/token/:token/resolve', votingTokenLimiter, asyncHandler(voterController.resolveToken));
+
+/** Mounted at /api/orgs/:orgId/elections/:electionId/voters. */
 const router = Router();
+const view = requireOrgPermission('voters.view');
+const manage = requireOrgPermission('voters.manage');
+// Links are never issued, shown or sent from here: that is the distribution module's job, and it never
+// reveals a link to anyone (D-007). Revoking a link (making it stop working) stays available.
+const send = requireOrgPermission('distribution.send');
 
-// Public: a voter opening their personal /vote/:token link.
-router.get('/token/:token/resolve', votingTokenLimiter, asyncHandler(voterController.resolveToken));
-
-router.use(requireAuth, requireRole('ADMIN'));
-
-router.get('/', validateQuery(listVotersQuerySchema), asyncHandler(voterController.list));
-router.post('/', validateBody(createVoterSchema), asyncHandler(voterController.create));
-router.post('/import', uploadSpreadsheet.single('file'), asyncHandler(voterController.importFile));
-router.get('/export', asyncHandler(voterController.exportVotersCsv));
-router.get('/export/links', asyncHandler(voterController.exportVotingLinksCsv));
-router.get('/whatsapp-queue', asyncHandler(voterController.whatsappQueue));
-router.get('/messaging-status', voterController.messagingStatus);
-router.get('/:id', asyncHandler(voterController.getOne));
-router.patch('/:id', validateBody(updateVoterSchema), asyncHandler(voterController.update));
+router.get('/', view, validateQuery(listVotersQuerySchema), asyncHandler(voterController.list));
+router.post('/', manage, validateBody(createVoterSchema), asyncHandler(voterController.create));
+router.post('/import', manage, uploadSpreadsheet.single('file'), asyncHandler(voterController.importFile));
+router.get('/export', view, asyncHandler(voterController.exportVotersCsv));
+router.get('/:id', view, asyncHandler(voterController.getOne));
+router.patch('/:id', manage, validateBody(updateVoterSchema), asyncHandler(voterController.update));
 // Only succeeds while the voter has never had a token issued — see voter.service.ts's deleteVoter.
-router.delete('/:id', asyncHandler(voterController.remove));
-router.post('/:id/activate', asyncHandler(voterController.activate));
-router.post('/:id/deactivate', asyncHandler(voterController.deactivate));
-router.get('/:id/token/link', asyncHandler(voterController.votingLink));
-router.post('/:id/token/issue', asyncHandler(voterController.issueToken));
-router.post('/:id/token/revoke', asyncHandler(voterController.revokeToken));
-router.post('/:id/token/replace', asyncHandler(voterController.replaceToken));
-// Sends this voter's current link on WhatsApp through Twilio (see lib/whatsapp.ts).
-router.post('/:id/whatsapp', asyncHandler(voterController.sendWhatsapp));
-router.post('/:id/sms', asyncHandler(voterController.sendSms));
-// The admin sent the link from their own phone (Open in my SMS) and confirms it went.
-router.post('/:id/sent-from-my-phone', asyncHandler(voterController.markSentFromOwnPhone));
+router.delete('/:id', manage, asyncHandler(voterController.remove));
+router.post('/:id/activate', manage, asyncHandler(voterController.activate));
+router.post('/:id/deactivate', manage, asyncHandler(voterController.deactivate));
+router.post('/:id/token/revoke', send, asyncHandler(voterController.revokeToken));
 
 export default router;

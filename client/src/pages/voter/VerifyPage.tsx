@@ -2,18 +2,27 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Icon, useToast } from '../../components/ui';
 import { VoterShell } from '../../components/voter/VoterChrome';
-import { useVotingSession } from '../../features/voting/VotingSessionContext';
+import { currentGrant, useVotingSession } from '../../features/voting/VotingSessionContext';
 import { votingApi } from '../../features/voting/votingApi';
 import { ApiError } from '../../lib/apiClient';
 import { useSlowHint } from '../../lib/useSlowHint';
 import { VotingLinkRequiredNotice } from './VotingLinkRequiredNotice';
 import { formatVotingTime } from '../../features/voters/inviteMessage';
 
+/** "West Africa Standard Time" for the organisation's zone (falls back to the IANA id). */
+function zoneLabel(tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone: tz, timeZoneName: 'long' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value ?? tz;
+  } catch {
+    return tz;
+  }
+}
+
 /** Identity confirmation: the link is the credential; this gives the voter a moment to confirm it's really them. */
 export function VerifyPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { session, setBallot, clearSession } = useVotingSession();
+  const { session, setBallot, clearSession, ballotGrant } = useVotingSession();
   const [loading, setLoading] = useState(false);
   const [notMe, setNotMe] = useState(false);
   const slow = useSlowHint(loading, 8000);
@@ -21,14 +30,21 @@ export function VerifyPage() {
   if (!session) return <VotingLinkRequiredNotice />;
 
   const election = session.election;
-  const opens = formatVotingTime(election?.startTime);
-  const closes = formatVotingTime(election?.endTime);
+  const tz = session.organization?.timeZone ?? 'UTC';
+  const opens = formatVotingTime(election?.startTime, tz);
+  const closes = formatVotingTime(election?.endTime, tz);
+  const committee = session.organization?.name ? `the ${session.organization.name} electoral committee` : 'your electoral committee';
   const notOpenYet = !!election && election.status === 'DRAFT' && !!election.startTime && new Date(election.startTime) > new Date();
 
   const continueToBallot = async () => {
+    const grant = currentGrant(ballotGrant);
+    if (session.election?.otpRequired && !grant) {
+      navigate('/vote/otp');
+      return;
+    }
     setLoading(true);
     try {
-      const fetched = await votingApi.getBallot(session.token);
+      const fetched = await votingApi.getBallot(session.token, grant);
       if (fetched.positions.length === 0) {
         toast({ title: 'Ballot not ready', description: 'The Electoral Committee has not published any positions yet.', variant: 'error' });
         return;
@@ -36,6 +52,10 @@ export function VerifyPage() {
       setBallot(fetched);
       navigate(`/vote/select/${fetched.positions[0].id}`);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'OTP_REQUIRED') {
+        navigate('/vote/otp');
+        return;
+      }
       if (err instanceof ApiError && (err.status === 409 || err.status === 423)) {
         clearSession();
         navigate('/vote/closed', { state: { reason: err.message } });
@@ -60,7 +80,7 @@ export function VerifyPage() {
           </span>
           <h1 className="font-serif text-headline-xl">Don't use this link</h1>
           <p className="mt-4 text-body-lg text-secondary max-w-xl">
-            This link belongs to someone else. Please close this page and let the IDA Electoral Committee know, so they can protect that member's vote and send you your own link.
+            This link belongs to someone else. Please close this page and let {committee} know, so they can protect that member's vote and send you your own link.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button
@@ -108,7 +128,7 @@ export function VerifyPage() {
           </div>
           <dl className="grid grid-cols-2 border-t border-outline-variant">
             <div className="p-5 sm:px-8">
-              <dt className="eyebrow">Membership no.</dt>
+              <dt className="eyebrow">{election?.voterIdLabel ?? 'Membership number'}</dt>
               <dd className="mt-1 font-mono text-[0.9375rem] break-all">{session.membershipNumber}</dd>
             </div>
             <div className="p-5 sm:px-8 border-l border-outline-variant">
@@ -132,11 +152,18 @@ export function VerifyPage() {
           )}
         </div>
 
+        {election?.instructions && (
+          <div className="mt-6 rounded-2xl border border-outline-variant bg-surface-container-lowest p-5">
+            <p className="eyebrow mb-2">Instructions from {session.organization?.name ?? 'the electoral committee'}</p>
+            <p className="text-body-md whitespace-pre-line">{election.instructions}</p>
+          </div>
+        )}
+
         {notOpenYet && (
           <div role="status" className="mt-6 rounded-2xl border border-outline-variant bg-surface-container-low p-5 flex gap-3">
             <Icon name="schedule" size={20} className="shrink-0 mt-0.5 text-primary" />
             <p className="text-body-md">
-              <strong>Voting has not opened yet.</strong> It opens on {opens} (Nigeria time). Keep this message and open the same link
+              <strong>Voting has not opened yet.</strong> It opens on {opens} ({zoneLabel(tz)}). Keep this message and open the same link
               again then.
             </p>
           </div>

@@ -2,18 +2,19 @@ import type { Prisma, Voter, VotingToken } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../middleware/errorHandler';
 import { generateVotingToken, hashToken } from '../../lib/tokens';
-import { encryptToken, decryptToken } from '../../lib/crypto';
 import { writeAuditLog } from '../../lib/audit';
 import { assertElectionNotLocked } from '../../lib/electionLock';
 import { applyScheduledTransition } from '../../lib/election';
+import { organizationIdOfElection } from '../../lib/organization';
+import { readElectionSettings } from '../../lib/electionSettings';
+import { maskPhone } from '../../lib/messaging';
+import { toE164 } from '../../lib/whatsapp';
 import type { Actor } from '../../lib/actor';
-import { getWhatsappConfig, sendWhatsappInvite, toE164, whatsappMode, TwilioSendError } from '../../lib/whatsapp';
-import { getSmsConfig, sendSmsInvite } from '../../lib/sms';
 import type { CreateVoterInput, ListVotersQuery, UpdateVoterInput } from './voter.validation';
 
 export type { Actor };
 
-function votingLinkFor(rawToken: string): string {
+export function votingLinkFor(rawToken: string): string {
   const base = process.env.VOTING_LINK_BASE_URL ?? 'http://localhost:5173';
   return `${base.replace(/\/$/, '')}/vote/${rawToken}`;
 }
@@ -121,6 +122,7 @@ export async function createVoter(electionId: string, input: CreateVoterInput, a
   const voter = await prisma.voter.create({
     data: {
       electionId,
+      organizationId: await organizationIdOfElection(electionId),
       membershipNumber: input.membershipNumber,
       fullName: input.fullName,
       email: input.email || undefined,
@@ -243,18 +245,19 @@ type DbClient = Prisma.TransactionClient | typeof prisma;
 
 async function createTokenRow(
   db: DbClient,
-  electionId: string,
-  voterId: string,
-  issuedById: string,
+  voter: Pick<Voter, 'id' | 'electionId' | 'organizationId'>,
+  issuedById: string | null,
   replacesTokenId?: string
 ): Promise<{ token: VotingToken; rawToken: string }> {
   const rawToken = generateVotingToken();
+  const voterId = voter.id;
   const token = await db.votingToken.create({
     data: {
-      electionId,
+      electionId: voter.electionId,
+      organizationId: voter.organizationId,
       voterId,
       tokenHash: hashToken(rawToken),
-      tokenEncrypted: encryptToken(rawToken),
+      // No reversible copy: nobody, including admins, can ever recover a link after issue (D-007).
       issuedById,
       replacesTokenId,
     },
@@ -263,7 +266,7 @@ async function createTokenRow(
   return { token, rawToken };
 }
 
-const ALREADY_VOTED_MESSAGE = 'This voter has already voted, so no new voting link can be issued.';
+export const ALREADY_VOTED_MESSAGE = 'This voter has already voted, so no new voting link can be issued.';
 
 /** Serialises every token operation (and the vote itself) for one voter: two admins, or an admin and the voter, can never interleave. */
 export async function lockVoterRow(tx: Prisma.TransactionClient, voterId: string): Promise<void> {
@@ -294,6 +297,7 @@ async function auditBlockedIssue(electionId: string, voterId: string, actor: Act
   });
 }
 
+/** INTERNAL (worker and tests only; no HTTP route): issues a first link and returns it. */
 export async function issueToken(electionId: string, voterId: string, actor: Actor, req?: import('express').Request) {
   await assertElectionNotLocked(electionId);
   const voter = await getVoter(electionId, voterId);
@@ -307,7 +311,7 @@ export async function issueToken(electionId: string, voterId: string, actor: Act
       if (activeToken) {
         throw new AppError('This voter already has an active token. Use "Issue New Token" to replace it.', 409);
       }
-      return createTokenRow(tx, electionId, voter.id, actor.id);
+      return createTokenRow(tx, voter, actor.id);
     });
   } catch (err) {
     if (err instanceof AppError && err.message === ALREADY_VOTED_MESSAGE) await auditBlockedIssue(electionId, voter.id, actor, 'issue', req);
@@ -360,7 +364,25 @@ export async function revokeToken(electionId: string, voterId: string, actor: Ac
   return revoked;
 }
 
-/** "Issue New Token" admin action: atomically revokes any current active token, then issues a fresh one. Never touches a CONSUMED token. */
+/**
+ * Revokes every outstanding link of this voter and mints exactly one new one, inside the caller's transaction
+ * (which must already hold the voter row lock). Refuses a voter who has voted. Used by the distribution worker:
+ * the raw token it returns goes straight to the messaging provider and is never stored or returned to anyone.
+ */
+export async function rotateCredential(tx: Prisma.TransactionClient, voter: Pick<Voter, 'id' | 'electionId' | 'organizationId'>, issuedById: string | null) {
+  await assertVoterHasNotVoted(tx, voter.id);
+  const outstanding = await tx.votingToken.findMany({ where: { voterId: voter.id, status: 'ISSUED' }, orderBy: { issuedAt: 'desc' }, select: { id: true } });
+  if (outstanding.length > 0) {
+    await tx.votingToken.updateMany({ where: { id: { in: outstanding.map((t) => t.id) } }, data: { status: 'REVOKED', revokedAt: new Date(), revokedById: issuedById } });
+  }
+  const { token, rawToken } = await createTokenRow(tx, voter, issuedById, outstanding[0]?.id);
+  return { token, rawToken, revokedIds: outstanding.map((t) => t.id) };
+}
+
+/**
+ * INTERNAL (worker and tests only; no HTTP route): revokes any current link and issues a fresh one. Admins replace a
+ * link by sending it again through distribution, which never shows them the link.
+ */
 export async function replaceToken(electionId: string, voterId: string, actor: Actor, req?: import('express').Request) {
   await assertElectionNotLocked(electionId);
   const voter = await getVoter(electionId, voterId);
@@ -379,7 +401,7 @@ export async function replaceToken(electionId: string, voterId: string, actor: A
           data: { status: 'REVOKED', revokedAt: new Date(), revokedById: actor.id },
         });
       }
-      const { token, rawToken } = await createTokenRow(tx, electionId, voter.id, actor.id, outstanding[0]?.id);
+      const { token, rawToken } = await createTokenRow(tx, voter, actor.id, outstanding[0]?.id);
       return { token, rawToken, revokedIds: outstanding.map((t) => t.id) };
     });
   } catch (err) {
@@ -415,62 +437,6 @@ export async function replaceToken(electionId: string, voterId: string, actor: A
   return { token: result.token, votingLink: votingLinkFor(result.rawToken) };
 }
 
-/** Returns the current active token's voting link for display/copy, decrypting on demand. Never used for verification. */
-export async function getCurrentVotingLink(electionId: string, voterId: string): Promise<string | null> {
-  const voter = await getVoter(electionId, voterId);
-  const activeToken = await prisma.votingToken.findFirst({ where: { voterId: voter.id, status: 'ISSUED' } });
-  if (!activeToken) return null;
-  return votingLinkFor(decryptToken(activeToken.tokenEncrypted));
-}
-
-export interface VoterLinkRow {
-  membershipNumber: string;
-  fullName: string;
-  votingStatus: Voter['votingStatus'];
-  votingLink: string | null;
-}
-
-/** Full roster export for "Download all voting links" — one row per active voter in the election. */
-export async function listAllVotingLinks(electionId: string): Promise<VoterLinkRow[]> {
-  const voters = await prisma.voter.findMany({
-    where: { electionId, isActive: true },
-    orderBy: { fullName: 'asc' },
-    include: { tokens: { where: { status: 'ISSUED' }, take: 1 } },
-  });
-
-  return voters.map((voter) => ({
-    membershipNumber: voter.membershipNumber,
-    fullName: voter.fullName,
-    votingStatus: voter.votingStatus,
-    votingLink: voter.tokens[0] ? votingLinkFor(decryptToken(voter.tokens[0].tokenEncrypted)) : null,
-  }));
-}
-
-export interface WhatsappQueueRow {
-  id: string;
-  membershipNumber: string;
-  fullName: string;
-  phone: string | null;
-  votingLink: string;
-}
-
-/** Active voters who hold a live (ISSUED) link: what the admin works through when sending links by WhatsApp. */
-export async function listWhatsappQueue(electionId: string): Promise<WhatsappQueueRow[]> {
-  const voters = await prisma.voter.findMany({
-    where: { electionId, isActive: true, votingStatus: 'ISSUED', tokens: { some: { status: 'ISSUED' } } },
-    orderBy: { fullName: 'asc' },
-    include: { tokens: { where: { status: 'ISSUED' }, take: 1 } },
-  });
-
-  return voters.map((voter) => ({
-    id: voter.id,
-    membershipNumber: voter.membershipNumber,
-    fullName: voter.fullName,
-    phone: voter.phone,
-    votingLink: votingLinkFor(decryptToken(voter.tokens[0].tokenEncrypted)),
-  }));
-}
-
 export interface TokenResolution {
   voterId: string;
   fullName: string;
@@ -483,10 +449,21 @@ export interface TokenResolution {
     isLocked: boolean;
     startTime: Date | null;
     endTime: Date | null;
+    /** Guidance the organisation wrote for its voters (ElectionSettings.voterInstructions). */
+    instructions: string | null;
+    /** What the organisation calls the voter identifier shown back to the voter. */
+    voterIdLabel: string;
+    /** The voter must confirm a code sent to their registered phone before the ballot opens. */
+    otpRequired: boolean;
   };
+  /** Masked registered phone (only when verification is required), so the voter knows where the code goes. */
+  otpPhone?: string | null;
+  /** Whose election this is, for the voter screens' heading and help text. */
+  organization: { name: string; logoUrl: string | null; timeZone: string };
 }
 
-type TokenWithVoter = VotingToken & { voter: Voter };
+/** The organisation is what voter-facing text and times are rendered for. */
+type TokenWithVoter = VotingToken & { voter: Voter; organization: { status: string; name: string; logoUrl: string | null; timezone: string } };
 
 /**
  * Shared validation for every public voter-token entry point (resolve, fetch ballot, cast vote):
@@ -496,7 +473,7 @@ type TokenWithVoter = VotingToken & { voter: Voter };
 export async function getValidToken(rawToken: string, req?: import('express').Request): Promise<TokenWithVoter> {
   const token = await prisma.votingToken.findUnique({
     where: { tokenHash: hashToken(rawToken) },
-    include: { voter: true },
+    include: { voter: true, election: { select: { organization: { select: { status: true, name: true, logoUrl: true, timezone: true } } } } },
   });
 
   if (!token) {
@@ -549,7 +526,24 @@ export async function getValidToken(rawToken: string, req?: import('express').Re
     throw new AppError('This voting link has expired.', 410);
   }
 
-  return token;
+  // A suspended (or otherwise inactive) organisation runs no elections, whatever the election's own state.
+  if (token.election.organization.status !== 'ACTIVE') {
+    await writeAuditLog({
+      action: 'TOKEN_ACCESS_DENIED',
+      actorId: token.voterId,
+      actorRole: 'VOTER',
+      actorName: token.voter.fullName,
+      targetType: 'VOTING_TOKEN',
+      targetId: token.id,
+      electionId: token.electionId,
+      metadata: { reason: 'ORGANIZATION_INACTIVE' },
+      req,
+    });
+    throw new AppError('Voting is currently unavailable for this organization. Please contact your electoral committee.', 403);
+  }
+
+  const { election, ...tokenWithVoter } = token;
+  return { ...tokenWithVoter, organization: election.organization };
 }
 
 /** Public entry point when a voter opens their personal /vote/:token link. Marks first access and logs every attempt, valid or not. */
@@ -572,6 +566,7 @@ export async function resolveVotingToken(rawToken: string, req?: import('express
 
   // Same scheduled open/close the ballot applies, so the times and status shown are current.
   const election = await applyScheduledTransition(await prisma.election.findUniqueOrThrow({ where: { id: token.electionId } }));
+  const settings = readElectionSettings(election.settings);
 
   return {
     voterId: token.voter.id,
@@ -584,153 +579,11 @@ export async function resolveVotingToken(rawToken: string, req?: import('express
       isLocked: election.isLocked,
       startTime: election.startTime,
       endTime: election.endTime,
+      instructions: settings.voterInstructions,
+      voterIdLabel: settings.voterIdLabel,
+      otpRequired: settings.otpMode === 'SMS',
     },
+    ...(settings.otpMode === 'SMS' ? { otpPhone: maskPhone(toE164(token.voter.phone)) } : {}),
+    organization: { name: token.organization.name, logoUrl: token.organization.logoUrl, timeZone: token.organization.timezone },
   };
-}
-
-// ---------------------------------------------------------------------------
-// Automatic sending through Twilio (WhatsApp or SMS)
-// ---------------------------------------------------------------------------
-
-export type InviteChannel = 'WHATSAPP' | 'SMS';
-
-export interface InviteSendOutcome {
-  messageId: string;
-  status: string;
-  toNumber: string;
-}
-
-const CHANNEL_LABEL: Record<InviteChannel, string> = { WHATSAPP: 'WhatsApp', SMS: 'SMS' };
-
-/**
- * Sends one voter their current (ISSUED) voting link on WhatsApp or SMS through Twilio, and records
- * the attempt in MessageLog + AuditLog. Neither record holds the message text or the link. Failures
- * are recorded too, then surfaced as an AppError with Twilio's error code so the admin can act on it.
- */
-export async function sendInviteToVoter(
-  channel: InviteChannel,
-  election: { id: string; title: string; endTime: Date | null },
-  voterId: string,
-  actor: Actor,
-  req?: import('express').Request
-): Promise<InviteSendOutcome> {
-  const label = CHANNEL_LABEL[channel];
-  const whatsappConfig = channel === 'WHATSAPP' ? getWhatsappConfig() : null;
-  const smsConfig = channel === 'SMS' ? getSmsConfig() : null;
-  if (!whatsappConfig && !smsConfig) throw new AppError(`Automatic ${label} sending is not set up on the server.`, 503);
-
-  await assertElectionNotLocked(election.id);
-  const voter = await getVoter(election.id, voterId);
-  if (!voter.isActive) throw new AppError('This voter is inactive.', 400);
-  if (voter.votingStatus === 'VOTED') throw new AppError('This voter has already voted.', 400);
-
-  const token = await prisma.votingToken.findFirst({ where: { voterId: voter.id, status: 'ISSUED' } });
-  if (!token) throw new AppError('This voter has no active voting link. Issue one first.', 400);
-
-  const toNumber = toE164(voter.phone);
-  if (!toNumber) throw new AppError(`${voter.fullName} has no usable phone number. Add it under Edit details.`, 400);
-
-  const rawToken = decryptToken(token.tokenEncrypted);
-  const details = { fullName: voter.fullName, electionTitle: election.title, endTime: election.endTime, rawToken, votingLink: votingLinkFor(rawToken) };
-  const auditBase = {
-    actorId: actor.id,
-    actorRole: actor.role,
-    actorName: actor.fullName,
-    targetType: 'VOTER',
-    targetId: voter.id,
-    electionId: election.id,
-    req,
-  };
-  const logBase = { electionId: election.id, voterId: voter.id, tokenId: token.id, channel, toNumber, sentById: actor.id };
-
-  try {
-    const result = whatsappConfig ? await sendWhatsappInvite(whatsappConfig, toNumber, details) : await sendSmsInvite(smsConfig!, toNumber, details);
-    const log = await prisma.messageLog.create({ data: { ...logBase, providerSid: result.sid, status: result.status } });
-    await writeAuditLog({
-      ...auditBase,
-      action: `${channel}_INVITE_SENT`,
-      metadata: { tokenId: token.id, messageLogId: log.id, providerSid: result.sid, ...(whatsappConfig ? { mode: whatsappMode(whatsappConfig) } : {}) },
-    });
-    return { messageId: log.id, status: result.status, toNumber };
-  } catch (err) {
-    if (!(err instanceof TwilioSendError)) throw err;
-    const log = await prisma.messageLog.create({ data: { ...logBase, status: 'failed', errorCode: err.code, errorMessage: err.message.slice(0, 500) } });
-    await writeAuditLog({ ...auditBase, action: `${channel}_INVITE_FAILED`, metadata: { tokenId: token.id, messageLogId: log.id, errorCode: err.code } });
-    // Account-level problems (KYC, suspended account) come back as 20003 too; Twilio's own text is the useful part there.
-    const hint = /compliance profile|KYC|Trust Hub/i.test(err.message)
-      ? 'Twilio has not approved the account owner verification (KYC) yet. Complete it in the Twilio Console > Trust Hub, then try again.'
-      : twilioErrorHint(channel, err.code);
-    // No Twilio code means the request never reached Twilio (bad setting, network): say what went wrong.
-    const reason = err.code ? ` (Twilio error ${err.code})` : ` (${err.message.slice(0, 200)})`;
-    throw new AppError(`${label} could not send to ${voter.fullName}${reason}. ${hint}`, 502);
-  }
-}
-
-/**
- * The admin sent this voter's current link from their own phone ("Open in my SMS") and confirmed
- * it. Recorded as a MY_SMS MessageLog row (no text, no link) so the voter shows "Link sent".
- */
-export async function markSentFromOwnPhone(
-  election: { id: string },
-  voterId: string,
-  actor: Actor,
-  req?: import('express').Request
-): Promise<{ linkSentAt: Date }> {
-  await assertElectionNotLocked(election.id);
-  const voter = await getVoter(election.id, voterId);
-  if (voter.votingStatus === 'VOTED') throw new AppError('This voter has already voted.', 400);
-  const token = await prisma.votingToken.findFirst({ where: { voterId: voter.id, status: 'ISSUED' } });
-  if (!token) throw new AppError('This voter has no active voting link. Issue one first.', 400);
-
-  const log = await prisma.messageLog.create({
-    data: {
-      electionId: election.id,
-      voterId: voter.id,
-      tokenId: token.id,
-      channel: 'MY_SMS',
-      toNumber: toE164(voter.phone) ?? voter.phone ?? '',
-      status: 'sent_by_admin',
-      sentById: actor.id,
-    },
-  });
-  await writeAuditLog({
-    actorId: actor.id,
-    actorRole: actor.role,
-    actorName: actor.fullName,
-    action: 'MY_SMS_INVITE_MARKED_SENT',
-    targetType: 'VOTER',
-    targetId: voter.id,
-    electionId: election.id,
-    metadata: { tokenId: token.id, messageLogId: log.id },
-    req,
-  });
-  return { linkSentAt: log.createdAt };
-}
-
-/** Plain-language next step for the Twilio error codes an admin is most likely to hit. */
-function twilioErrorHint(channel: InviteChannel, code: string | null): string {
-  switch (code) {
-    case '21654':
-    case '63015':
-    case '63016':
-      return 'In the Sandbox, the recipient must have messaged the sandbox number in the last 24 hours. In production, the approved template must be used.';
-    case '63003':
-    case '63024':
-      return 'The number may not be on WhatsApp. Send the link another way (Copy message).';
-    case '21211':
-    case '21614':
-      return 'The phone number looks invalid or is not a mobile number. Check it under Edit details.';
-    case '21408':
-      return 'Twilio is not allowed to send to this country yet. Enable it in the Twilio Console > Messaging > Settings > Geo permissions.';
-    case '21612':
-      return 'Twilio cannot route this message from the configured sender. Check TWILIO_SMS_FROM (a name of up to 11 letters/digits).';
-    case '21610':
-      return 'This number has opted out of messages from this sender.';
-    case '20003':
-      return "The server's Twilio credentials were rejected. Check the TWILIO_* settings.";
-    case '63007':
-      return 'The WhatsApp sender number is not set up correctly (TWILIO_WHATSAPP_FROM).';
-    default:
-      return channel === 'SMS' ? 'Check the Twilio Console > Monitor > Logs > Messaging for details.' : 'Check the Twilio Console > Monitor > Logs for details.';
-  }
 }

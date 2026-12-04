@@ -3,9 +3,10 @@ import { Badge, Button, Card, Field, Icon } from '../../components/ui';
 import { ApiError } from '../../lib/apiClient';
 import { formatVotingTime } from '../voters/inviteMessage';
 import { voteRecordsApi } from './voteRecordsApi';
+import { useWorkspace } from '../workspace/WorkspaceContext';
+import { useElectionSettings } from '../elections/useElection';
 import type { ReceiptCheck, ReceiptLink } from './types';
 
-const time = (value: string | null | undefined) => formatVotingTime(value) ?? '—';
 
 function linkLabel(link: ReceiptLink): { text: string; variant: 'success' | 'error' | 'neutral' } {
   if (link.status === 'CONSUMED') return { text: 'Used to vote', variant: 'success' };
@@ -23,6 +24,9 @@ interface Props {
  * happened to their voting link? Shows no choices; those stay in the table below.
  */
 export function ReceiptChecker({ onShowChoices }: Props) {
+  const { organization } = useWorkspace();
+  const { receiptPrefix } = useElectionSettings();
+  const time = (value: string | null | undefined) => formatVotingTime(value, organization.timezone) ?? '—';
   const [reference, setReference] = useState('');
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<ReceiptCheck | null>(null);
@@ -60,7 +64,7 @@ export function ReceiptChecker({ onShowChoices }: Props) {
             <Field
               id="receipt-reference"
               label="Reference number"
-              placeholder="IDA-7KQ4-M2XP-9HTA"
+              placeholder={`${receiptPrefix}-7KQ4-M2XP-9HTA`}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
               autoComplete="off"
@@ -91,6 +95,11 @@ export function ReceiptChecker({ onShowChoices }: Props) {
                 )}
               </div>
 
+              {result.secret ? (
+                <p className="text-[0.875rem]">
+                  This ballot was counted: voted in {result.contestsVoted}{result.contestsAbstained ? `, abstained in ${result.contestsAbstained}` : ''} contest(s). It is a secret ballot, so no voter, time or choice is linked to it.
+                </p>
+              ) : (<>
               <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
                 <div className="min-w-0">
                   <dt className="eyebrow">Voter</dt>
@@ -132,11 +141,13 @@ export function ReceiptChecker({ onShowChoices }: Props) {
                   })}
                 </ol>
                 <p className="mt-2 text-[0.8125rem] text-secondary">
-                  Times are Nigeria time. If the voter says they never opened their link, compare these times with their account of events.
+                  Times are {organization.name} local time ({organization.timezone}). If the voter says they never opened their link, compare these times with their account of events.
                 </p>
               </div>
+              </>)}
 
-              {result.election?.isCurrent && (
+              {/* Never for a secret ballot: showing a receipt's choices would let a voter prove how they voted. */}
+              {!result.secret && result.election?.isCurrent && (
                 <div>
                   <Button variant="secondary" leftIcon="visibility" onClick={() => onShowChoices(result.referenceNumber)}>
                     Show this ballot’s choices

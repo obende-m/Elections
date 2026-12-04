@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
- * IDA design system — "Civic Editorial"
- * Paper (warm off-white) + Ink (charcoal) + Civic teal, with IDA brass as a sparing highlight.
+ * Platform design system — "Civic Editorial"
+ * Paper (warm off-white) + Ink (charcoal) + Civic teal, with brass as a sparing highlight.
  * Fraunces (display serif) / Inter (interface) / IBM Plex Mono (labels & data).
  * Token names are kept from the original system so every page inherits the new identity.
  */
@@ -40,7 +40,7 @@
   --color-primary-soft: #e3eeeb;
   --color-surface-tint: #0f4c45;
 
-  /* ---- colour: IDA brass (highlight, used sparingly) ---- */
+  /* ---- colour: brass (highlight, used sparingly) ---- */
   --color-primary-container: #c9a23a;
   --color-on-primary-container: #2b2206;
   --color-primary-fixed: #f3e6bd;

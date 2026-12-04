@@ -33,6 +33,8 @@ export interface ReceiptLink {
 /** Result of checking a voter's receipt number. Never includes the choices on the ballot. */
 export interface ReceiptCheck {
   found: boolean;
+  /** Secret-ballot receipt: no voter, time or link history exists. */
+  secret?: boolean;
   referenceNumber: string;
   election?: { id: string; title: string; year: number; isCurrent: boolean };
   voter?: { fullName: string; membershipNumber: string };

@@ -1,14 +1,19 @@
 import { Request, Response, NextFunction } from 'express';
 import { MulterError } from 'multer';
+import { InvalidImageError, StorageUnavailableError } from '../lib/storage';
 
 export class AppError extends Error {
   statusCode: number;
   /** Marks this error's message as safe to send to clients (as opposed to internal exceptions). */
   isOperational = true;
 
-  constructor(message: string, statusCode: number) {
+  /** Optional machine-readable reason clients may branch on (e.g. OTP_REQUIRED). Never secret. */
+  code?: string;
+
+  constructor(message: string, statusCode: number, code?: string) {
     super(message);
     this.statusCode = statusCode;
+    this.code = code;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
@@ -33,6 +38,8 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction
 ) => {
+  if (err instanceof StorageUnavailableError) err = new AppError('Image uploads are not set up on this server yet.', 503);
+  else if (err instanceof InvalidImageError) err = new AppError(err.message, 400);
   const isMulterError = err instanceof MulterError;
   const statusCode = err.statusCode || (isMulterError ? 400 : 500);
   // Only AppError (and known-safe library errors like Multer's) messages are client-safe;
@@ -48,5 +55,6 @@ export const errorHandler = (
     status: 'error',
     statusCode,
     message,
+    ...(err.isOperational && err.code ? { code: err.code } : {}),
   });
 };

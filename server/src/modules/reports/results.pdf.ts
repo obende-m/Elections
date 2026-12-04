@@ -3,6 +3,7 @@ import path from 'path';
 import PDFDocument from 'pdfkit';
 import type { Response } from 'express';
 import type { CandidateResult, ElectionAnalytics, PositionResult } from '../analytics/analytics.service';
+import { formatCount, formatInZone, zoneName } from '../../lib/locale';
 
 /**
  * The results PDFs ("Official Election Results" and "Election Summary"): an A4 document in the
@@ -12,8 +13,8 @@ import type { CandidateResult, ElectionAnalytics, PositionResult } from '../anal
  * Only reads what getElectionAnalytics already returns; it never counts votes itself.
  */
 
-const ORG_NAME = 'Igarra Development Association';
-const TIME_ZONE = 'Africa/Lagos';
+// The organisation's name and time zone come with each document (ResultsDocumentData.organization):
+// never module constants, because concurrent renders for different organisations interleave.
 
 const C = {
   ink: '#15181a',
@@ -39,7 +40,6 @@ const TOP = 56; // content top on continuation pages
 const BOTTOM = PAGE.height - 64; // content must end above the footer
 
 const ASSETS = path.join(__dirname, '..', '..', '..', 'assets');
-const LOGO_PATH = path.join(ASSETS, 'logo-mark.png');
 const FONT_DIR = path.join(ASSETS, 'fonts');
 const FONTS = {
   display: 'Fraunces-SemiBold.ttf',
@@ -78,6 +78,8 @@ export interface ResultsDocumentData {
   certifiedAt: string | null;
   /** Extra label/value rows shown under the key figures (the summary uses this). */
   details?: [string, string][];
+  /** Whose document this is; dates are rendered in its time zone. `logo` is its PNG/JPEG logo, when it has one. */
+  organization: { name: string; timeZone: string; logo?: Buffer | null };
 }
 
 interface PositionOutcome {
@@ -110,13 +112,12 @@ export function positionOutcome(position: PositionResult): PositionOutcome {
   return { seats, ranked, elected: ranked.slice(0, seats).filter((c) => c.voteCount > 0), tiedAtCutoff: [], noVotes };
 }
 
-function lagos(value: string | Date | null | undefined, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }): string | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleString('en-GB', { ...opts, timeZone: TIME_ZONE });
+function local(tz: string, value: string | Date | null | undefined, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }): string | null {
+  return formatInZone(value, tz, opts);
 }
 
-function votingWindow(election: ElectionAnalytics['election']): string | null {
+function votingWindow(election: ElectionAnalytics['election'], tz: string): string | null {
+  const lagos = (v: string | Date | null | undefined, o?: Intl.DateTimeFormatOptions) => local(tz, v, o);
   const start = lagos(election.startTime, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   const end = lagos(election.endTime, { hour: '2-digit', minute: '2-digit', hour12: false });
   const sameDay = election.startTime && election.endTime && lagos(election.startTime, { dateStyle: 'short' }) === lagos(election.endTime, { dateStyle: 'short' });
@@ -124,7 +125,7 @@ function votingWindow(election: ElectionAnalytics['election']): string | null {
   return start ?? null;
 }
 
-const n = (value: number) => value.toLocaleString('en-NG');
+const n = (value: number) => formatCount(value);
 const pct = (value: number) => `${Number.isInteger(value) ? value : value.toFixed(1)}%`;
 const plural = (count: number, one: string, many = `${one}s`) => `${n(count)} ${count === 1 ? one : many}`;
 
@@ -169,7 +170,8 @@ function photoHostAllowed(url: URL): boolean {
   }
 }
 
-async function fetchPhoto(rawUrl: string): Promise<Buffer | null> {
+/** Fetches a PNG/JPEG from the platform's own storage (logos, photos). Anything else, or any failure, gives null. */
+export async function fetchPhoto(rawUrl: string): Promise<Buffer | null> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -267,13 +269,13 @@ class ResultsPdf {
   footers() {
     const { doc } = this;
     const range = doc.bufferedPageRange();
-    const generated = lagos(new Date()) ?? '';
+    const generated = local(this.data.organization.timeZone, new Date()) ?? '';
     for (let i = range.start; i < range.start + range.count; i++) {
       doc.switchToPage(i);
       const y = PAGE.height - 40;
       doc.moveTo(M, y - 8).lineTo(PAGE.width - M, y - 8).lineWidth(0.6).strokeColor(C.line).stroke();
       this.font('body').fontSize(7.5).fillColor(C.muted);
-      doc.text(`${ORG_NAME} · Electronic Voting System · Generated ${generated} (Nigeria time)`, M, y, { width: CONTENT_W - 70, lineBreak: false });
+      doc.text(`${this.data.organization.name} · Electronic Voting System · Generated ${generated} (${zoneName(this.data.organization.timeZone)})`, M, y, { width: CONTENT_W - 70, lineBreak: false });
       this.font('mono').fontSize(7.5).fillColor(C.muted);
       doc.text(`PAGE ${i + 1} OF ${range.count}`, PAGE.width - M - 70, y, { width: 70, align: 'right', lineBreak: false });
     }
@@ -322,12 +324,18 @@ class ResultsPdf {
     doc.rect(0, 0, PAGE.width, bandH).fillColor(C.teal).fill();
     doc.rect(0, bandH, PAGE.width, 3).fillColor(C.gold).fill();
 
-    if (fs.existsSync(LOGO_PATH)) {
+    const logo = this.data.organization.logo;
+    if (logo) {
       doc.circle(M + 26, 52, 27).fillColor(C.white).fill();
-      doc.image(LOGO_PATH, M + 4, 30, { width: 44, height: 44 });
+      try {
+        doc.image(logo, M + 6, 32, { fit: [40, 40], align: 'center', valign: 'center' });
+      } catch {
+        /* an unreadable image simply leaves the white disc */
+      }
     }
-    this.eyebrow(ORG_NAME, M + 66, 38, C.tealText);
-    this.eyebrow('Electoral Committee', M + 66, 50, C.tealText);
+    const textX = logo ? M + 66 : M;
+    this.eyebrow(this.data.organization.name, textX, 38, C.tealText);
+    this.eyebrow('Electoral Committee', textX, 50, C.tealText);
 
     const certified = !!data.certifiedAt;
     const status = certified ? 'CERTIFIED RESULTS' : data.election.status === 'ACTIVE' ? 'LIVE · PROVISIONAL' : 'PROVISIONAL';
@@ -339,11 +347,11 @@ class ResultsPdf {
     this.font('display').fontSize(30).fillColor(C.white);
     doc.text(this.title, M, 88, { width: CONTENT_W, lineBreak: false });
     this.font('body').fontSize(11).fillColor(C.tealText);
-    const window = votingWindow(data.election);
+    const window = votingWindow(data.election, this.data.organization.timeZone);
     doc.text([data.election.title, window].filter(Boolean).join('   ·   '), M, 128, { width: CONTENT_W, lineBreak: false, ellipsis: true });
     if (certified) {
       this.font('body').fontSize(8).fillColor(C.tealText);
-      doc.text(`Certified ${lagos(data.certifiedAt)} (Nigeria time). These figures are final.`, M, 146, { width: CONTENT_W, lineBreak: false });
+      doc.text(`Certified ${local(data.organization.timeZone, data.certifiedAt)} (${zoneName(data.organization.timeZone)}). These figures are final.`, M, 146, { width: CONTENT_W, lineBreak: false });
     } else {
       this.font('body').fontSize(8).fillColor(C.tealText);
       doc.text('Provisional: these figures are not yet certified and may change.', M, 146, { width: CONTENT_W, lineBreak: false });
@@ -608,7 +616,7 @@ class ResultsPdf {
     const textY = doc.y;
     this.font('body').fontSize(9.5).fillColor(C.ink);
     doc.text(
-      `We, the undersigned members of the ${ORG_NAME} Electoral Committee, certify that the results above are a true and complete record of the ballots cast in the ${data.election.title}.`,
+      `We, the undersigned members of the ${data.organization.name} Electoral Committee, certify that the results above are a true and complete record of the ballots cast in the ${data.election.title}.`,
       M,
       textY,
       { width: CONTENT_W, lineGap: 2 }
@@ -628,8 +636,8 @@ class ResultsPdf {
   }
 }
 
-function startDocument(res: Response, filename: string): Doc {
-  const doc = new PDFDocument({ size: 'A4', margin: 0, bufferPages: true, autoFirstPage: true, info: { Title: filename.replace(/\.pdf$/, ''), Author: ORG_NAME } });
+function startDocument(res: Response, filename: string, author: string): Doc {
+  const doc = new PDFDocument({ size: 'A4', margin: 0, bufferPages: true, autoFirstPage: true, info: { Title: filename.replace(/\.pdf$/, ''), Author: author } });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   doc.pipe(res);
@@ -653,7 +661,7 @@ export function drawResults(doc: Doc, data: ResultsDocumentData, photos: Map<str
 
 export async function renderResultsPdf(data: ResultsDocumentData, res: Response, opts: { filename: string; title: string }) {
   const photos = await loadCandidatePhotos(data.positions);
-  const doc = startDocument(res, opts.filename);
+  const doc = startDocument(res, opts.filename, data.organization.name);
   drawResults(doc, data, photos, opts.title);
   doc.end();
 }

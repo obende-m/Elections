@@ -1,4 +1,5 @@
 import { apiRequest } from '../../lib/apiClient';
+import { electionPath } from '../../lib/workspace';
 import type { AuditLogQuery, AuditLogResult } from './types';
 
 function buildQueryString(query: AuditLogQuery): string {
@@ -14,6 +15,6 @@ function buildQueryString(query: AuditLogQuery): string {
 }
 
 export const auditApi = {
-  list: (query: AuditLogQuery) => apiRequest<AuditLogResult>(`/audit${buildQueryString(query)}`),
-  actions: () => apiRequest<{ actions: string[] }>('/audit/actions'),
+  list: (query: AuditLogQuery) => apiRequest<AuditLogResult>(electionPath(`/audit${buildQueryString(query)}`)),
+  actions: () => apiRequest<{ actions: string[] }>(electionPath('/audit/actions')),
 };

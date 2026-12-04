@@ -19,7 +19,7 @@ export function SuccessPage() {
   if (!referenceNumber) return <VotingLinkRequiredNotice />;
 
   const election = ballot?.election;
-  const electionLabel = election ? (election.title.includes(String(election.year)) ? election.title : `${election.title} ${election.year}`) : 'IDA Election';
+  const electionLabel = election ? (election.title.includes(String(election.year)) ? election.title : `${election.title} ${election.year}`) : 'Election';
 
   const copy = async () => {
     try {
@@ -46,7 +46,7 @@ export function SuccessPage() {
 
       <section aria-label="Voting receipt" className="print-receipt mt-10 rounded-2xl border border-outline-variant bg-surface-container-lowest overflow-hidden animate-rise" style={{ animationDelay: '120ms' }}>
         <div className="hidden print:block p-6 pb-0">
-          <p className="eyebrow">Igarra Development Association</p>
+          {(ballot?.organization?.name ?? session?.organization?.name) && <p className="eyebrow">{ballot?.organization?.name ?? session?.organization?.name}</p>}
           <h2 className="font-serif text-[1.5rem]">Voter receipt — {electionLabel}</h2>
         </div>
         <div className="p-6 sm:p-8">
@@ -80,7 +80,7 @@ export function SuccessPage() {
         </dl>
       </section>
 
-      <VotedCard fullName={session?.fullName ?? null} electionLabel={electionLabel} />
+      <VotedCard fullName={session?.fullName ?? null} electionLabel={electionLabel} organizationName={ballot?.organization?.name ?? session?.organization?.name ?? null} timeZone={session?.organization?.timeZone ?? 'UTC'} logoUrl={ballot?.organization?.logoUrl ?? session?.organization?.logoUrl ?? null} />
 
       <div className="no-print mt-8 flex flex-col sm:flex-row gap-3">
         <Button variant="secondary" size="lg" leftIcon="print" onClick={() => window.print()}>
