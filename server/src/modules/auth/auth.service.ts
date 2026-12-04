@@ -12,6 +12,12 @@ import { AppError } from '../../middleware/errorHandler';
 import { getUserProfile, type UserProfile } from '../organizations/org.service';
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * How long a refresh token stays usable after it has been exchanged (D-030). Long enough for a request
+ * that was already on its way with the old token (a reload while a refresh was in flight, so the new
+ * cookie was never stored; two tabs) to succeed; short enough that a leaked old token is of little use.
+ */
+export const REFRESH_ROTATION_GRACE_MS = 30 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 
 export interface SessionResult {
@@ -28,6 +34,8 @@ async function createSession(userId: string): Promise<{ refreshToken: string; ex
   await prisma.session.create({
     data: { userId, token: hashToken(refreshToken), expiresAt },
   });
+  // Housekeeping: this person's expired sessions (including rotated ones past their grace) are inert; drop them.
+  await prisma.session.deleteMany({ where: { userId, expiresAt: { lt: new Date() } } });
   return { refreshToken, expiresAt };
 }
 
@@ -63,10 +71,19 @@ export async function refresh(rawRefreshToken: string): Promise<SessionResult> {
     throw new AppError('Session expired. Please log in again.', 401);
   }
 
-  // Rotate: invalidate the old session and issue a new one. deleteMany (not delete) so a
-  // concurrent duplicate call — two tabs, or React StrictMode's double effect-invocation in dev —
-  // racing on the same refresh token doesn't crash on "record already deleted"; it just also rotates.
-  await prisma.session.deleteMany({ where: { id: session.id } });
+  // Rotate. The old session is not deleted at once: it is marked rotated and cut down to a short grace
+  // window, so a request already carrying it (a reload while this refresh was in flight, whose new cookie
+  // the browser never stored; two tabs) also gets a session instead of signing the person out. After the
+  // window the old token is refused like any expired one. Only the first rotation shortens the expiry,
+  // so repeating the old token cannot extend its window.
+  const now = new Date();
+  if (!session.rotatedAt) {
+    const graceEnd = new Date(now.getTime() + REFRESH_ROTATION_GRACE_MS);
+    await prisma.session.updateMany({
+      where: { id: session.id, rotatedAt: null },
+      data: { rotatedAt: now, expiresAt: graceEnd < session.expiresAt ? graceEnd : session.expiresAt },
+    });
+  }
   const { refreshToken, expiresAt } = await createSession(session.userId);
   const accessToken = signAccessToken({ sub: session.userId, fullName: session.user.fullName });
 
@@ -83,7 +100,9 @@ export async function logout(rawRefreshToken: string | undefined): Promise<{ use
   if (!rawRefreshToken) return null;
   const session = await prisma.session.findUnique({ where: { token: hashToken(rawRefreshToken) }, include: { user: true } });
   if (!session) return null;
-  await prisma.session.delete({ where: { id: session.id } });
+  // The session itself, plus this person's rotated sessions still inside their grace window (the tokens
+  // this one replaced), so signing out leaves no usable token behind. Other devices are not affected.
+  await prisma.session.deleteMany({ where: { OR: [{ id: session.id }, { userId: session.userId, rotatedAt: { not: null } }] } });
   return { userId: session.userId, fullName: session.user.fullName };
 }
 

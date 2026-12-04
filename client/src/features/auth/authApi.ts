@@ -1,10 +1,10 @@
 import { apiRequest } from '../../lib/apiClient';
 import type { AuthUser, LoginPayload, LoginResponse } from './types';
 
-// Refresh tokens rotate server-side on every use, so two concurrent calls (React StrictMode's
-// double effect-invocation in dev, or just two tabs restoring a session at once) must never both
-// hit the network — the loser would race the winner's rotation. Single-flight: the second caller
-// within the same tick gets the first call's in-flight promise instead of firing its own request.
+// Refresh tokens rotate server-side on every use. Within one page, concurrent callers (React StrictMode's
+// double effect-invocation in dev) share one in-flight request instead of each rotating. Races this cannot
+// see (a reload during a refresh, two tabs) are absorbed by the server's 30-second grace for the previous
+// token (D-030).
 let inFlightRefresh: Promise<LoginResponse> | null = null;
 
 function refresh(): Promise<LoginResponse> {

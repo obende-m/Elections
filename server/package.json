@@ -12,7 +12,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "prisma:seed": "prisma db seed",
-    "test": "node --require ts-node/register/transpile-only --test --test-concurrency=1 tests/election-integrity.test.ts tests/access-control.test.ts tests/reports-and-privacy.test.ts tests/log-redaction.test.ts tests/whatsapp.test.ts tests/sms.test.ts tests/voting-schedule.test.ts tests/receipts.test.ts tests/results-pdf.test.ts tests/tenancy-foundation.test.ts tests/tenant-isolation.test.ts tests/platform-console.test.ts tests/election-config.test.ts tests/secret-ballot.test.ts tests/distribution.test.ts tests/otp.test.ts tests/org-logo.test.ts tests/tenant-rls.test.ts tests/security-gate.test.ts tests/validation-messages.test.ts tests/invitations.test.ts tests/resend-email.test.ts tests/platform-admin.test.ts"
+    "test": "node --require ts-node/register/transpile-only --test --test-concurrency=1 tests/election-integrity.test.ts tests/access-control.test.ts tests/reports-and-privacy.test.ts tests/log-redaction.test.ts tests/whatsapp.test.ts tests/sms.test.ts tests/voting-schedule.test.ts tests/receipts.test.ts tests/results-pdf.test.ts tests/tenancy-foundation.test.ts tests/tenant-isolation.test.ts tests/platform-console.test.ts tests/election-config.test.ts tests/secret-ballot.test.ts tests/distribution.test.ts tests/otp.test.ts tests/org-logo.test.ts tests/tenant-rls.test.ts tests/security-gate.test.ts tests/validation-messages.test.ts tests/invitations.test.ts tests/resend-email.test.ts tests/platform-admin.test.ts tests/session-refresh.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.11.0",

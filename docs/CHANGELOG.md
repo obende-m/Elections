@@ -4,6 +4,27 @@ Chronological record of every change made to the platform copy. The IDA original
 
 ---
 
+## 2026-12-04 — Reloading during a session refresh no longer signs people out
+
+**What & why**:
+- **The problem**: refresh tokens rotate on every use, and the old one was deleted at once. A reload, or a closed tab, while a refresh was in flight left the browser holding the deleted token, and the person was signed out. Found during the 2026-12-03 browser click-through.
+- **The fix**: the previous token now stays valid for 30 seconds after rotation (D-030).
+
+**Database** (migration `20261204000000_session_rotation_grace`, additive): `sessions.rotatedAt`; an index on `sessions.userId`.
+
+**Server**
+- `auth.service.ts`:
+  - rotation marks the old session and shortens its expiry instead of deleting it;
+  - sign-out also removes the rotated tokens it replaced;
+  - expired sessions are removed when a new one is created.
+- New `tests/session-refresh.test.ts` (6 tests): a racing reload stays signed in; concurrent refreshes succeed; the old token is refused after the window and cannot extend it; sign-out removes replaced tokens but not other devices; a deactivated account is refused inside the window; expired sessions are cleaned up.
+
+**Tests**
+- Fresh DB: 18 migrations; no drift; **`npm test` 218/218** ✅.
+- Browser: a reload forced at the moment the refresh request left, repeated 15 times, signed the person out 0 times.
+
+---
+
 ## 2026-12-03 — Phases 3, 10 and 12 completed
 
 **What & why**: The owner asked for Phases 3, 10 and 12 to be finished.

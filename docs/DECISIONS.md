@@ -378,3 +378,16 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
 - Old `/admin/<page>` addresses (bookmarks, emails, sign-in redirects) and `/o` go to the same page in the remembered organisation (`/admin/users` → `members`).
 - Whenever the organisation changes, through the switcher, a link or the back button, the previous organisation's cached data is dropped before anything renders.
 - The election stays a choice within the workspace (sidebar, remembered per organisation); it is not part of the address.
+
+## D-030 Refresh-token rotation keeps the previous token for 30 seconds — Accepted (2026-12-04)
+
+- **Problem**: refresh tokens rotate on every use, and the old session was deleted at once. If the page was reloaded or closed while a refresh was in flight, the server had already rotated the token but the browser never stored the new cookie, so the next load sent the deleted token and the person was signed out. Two tabs refreshing at once could hit the same race. The client's single-flight guard only covers calls within one page.
+- **Choice**: on rotation the old session is marked `rotatedAt` and its expiry cut to at most 30 seconds later (`REFRESH_ROTATION_GRACE_MS`), instead of being deleted.
+  - Within that window the old token still exchanges for a new session.
+  - After it, the old token is refused like any expired session.
+  - Only the first rotation sets the window, so reusing the old token cannot extend it.
+  - Account deactivation, password reset and expiry still apply inside the window.
+- **Sign-out** deletes the session and the person's rotated sessions still in their window, so no replaced token stays usable; their other devices stay signed in.
+- **Housekeeping**: creating a session deletes the person's expired sessions.
+- **Trade-off**: someone who stole a refresh token could still use it for up to 30 seconds after the real owner's refresh. Previously the window was zero, but the theft itself remains the problem, and the cookie is httpOnly, path-restricted and Origin-checked. Detecting reuse after the window, by revoking the whole family, is a possible later hardening.
+

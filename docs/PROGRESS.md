@@ -1,6 +1,6 @@
 # Progress — Election Management Platform
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-04_
 
 ## Overall
 **Multi-tenant core in place.** Several organisations can now coexist. Isolation is enforced by the database (composite FKs, RLS against the Supabase Data API) and by the API (membership-resolved routes and a permission matrix), and it is proven by a dedicated cross-tenant test suite.
@@ -40,7 +40,8 @@ Rough completion against the full brief: about 88%.
 | 12 Frontend | Workspace addresses `/o/:orgSlug/...` (D-029), Organisation settings tabs, announcement banner; IDA artwork replaced; clicked through in a browser |
 
 **Verification**:
-- 2026-12-03: fresh DB, 17 migrations; no drift; **212/212 tests**; client builds; browser click-through of workspace, console and voter flow at desktop and phone widths.
+- 2026-12-04: fresh DB, 18 migrations; no drift; **218/218 tests**.
+- 2026-12-03: fresh DB, 17 migrations; no drift; 212/212 tests; client builds; browser click-through of workspace, console and voter flow at desktop and phone widths.
 - 2026-11-23 (not re-run since): legacy rehearsal kept the original data byte-identical; workspace end-to-end 25/25; console end-to-end 29/29.
 
 ## Current phase
@@ -61,7 +62,7 @@ Phases 2 to 10, 12 and the automated part of 16 are done. Still open:
 6. Fixed 2026-12-03 (D-029): workspace addresses are `/o/:orgSlug/...`; old `/admin/...` addresses redirect.
 7. The client's membership list is loaded at sign-in. A role change by someone else shows in the navigation after the next sign-in or page reload; the server applies it at once.
 8. Fixed in 2.4: tenant RLS policies are built (D-024). The workspace end-to-end script still uses endpoints removed in Phase 7 and needs updating.
-10. Reloading a page while the first session refresh is still in flight can sign the person out (refresh-token rotation; existed before). Follow-up: a short grace period for the rotated token.
+10. Fixed 2026-12-04 (D-030): reloading during a session refresh no longer signs the person out.
 9. Sign-in matches the email address case-sensitively (password reset and invitations do not). Changing it needs a decision on existing accounts that differ only by case.
 
 ## Blockers

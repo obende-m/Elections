@@ -245,7 +245,11 @@ model Session {
   token     String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())
+  /// Set when this session's refresh token was exchanged for a new one; it then expires within the
+  /// rotation grace window instead of at once (D-030).
+  rotatedAt DateTime?
 
+  @@index([userId])
   @@map("sessions")
 }
 

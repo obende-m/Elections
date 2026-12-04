@@ -86,6 +86,7 @@ Principle: **isolation is enforced by the server and the database, never by what
 | Platform settings: staff read, super admins write; audited; tenant role read-only; another organisation's subscription invisible | `platform-admin` + `security-gate` | ✅ |
 | Platform activity and messaging monitoring are counts only (no voter name, number or message text) | `platform-admin` | ✅ |
 | Platform user deactivation signs the account out at once; no self-change; the last super admin is kept | `platform-admin` | ✅ |
+| Refresh rotation: the previous token works for 30 s only, cannot extend its window, is removed by sign-out, and is refused for a deactivated account | `session-refresh` | ✅ |
 | Certified result records: own organisation only (others → 404); no voter names in reports | `platform-admin` | ✅ |
 | Resend webhooks: Svix signature verified (tampering, other secret, replay window); an organisation's webhook reaches only its own messages; statuses never move backwards | `resend-email` | ✅ |
 | Daily email limits never fail voters or destroy their links; the shared allowance is counted across organisations | `resend-email` | ✅ |
