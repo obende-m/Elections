@@ -177,6 +177,7 @@ if (!SKIP_BROWSER && org) {
     page.on('console', (m) => {
       const t = m.text();
       if (t.includes('status of 401')) return; // the signed-out session check before sign-in
+      if (m.location().url.endsWith('/public/invitations/preview')) return; // the made-up invitation is refused
       if (m.type() === 'error' || t.includes('[Icon] no mapping')) problems.push(`${page.url()} :: ${t.slice(0, 200)}`);
     });
     page.on('pageerror', (e) => problems.push(`${page.url()} :: ${e.message.slice(0, 200)}`));
@@ -198,6 +199,26 @@ if (!SKIP_BROWSER && org) {
   const PAGES = ['dashboard', 'elections', 'results', 'positions', 'candidates', 'voters', 'distribution', 'reports', 'audit', 'organization', 'members', 'settings'];
   for (const [label, viewport] of [['desktop', { width: 1366, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
     const { ctx, page } = await open(viewport);
+    // Pages people open without signing in. The made-up secrets are refused by the API, which is the point.
+    const secret = 'e2e-made-up-secret-000000000000';
+    for (const [path, heading] of [
+      ['/admin/forgot-password', 'Forgot your password?'],
+      [`/admin/reset-password#${secret}`, 'Choose a new password'],
+      ['/admin/reset-password', 'This link is incomplete'],
+      [`/invite#${secret}`, 'This invitation can’t be used'],
+      ['/register', null],
+    ]) {
+      await step(`${label}: signed out, ${path.replace(secret, '<secret>')}`, async () => {
+        await page.goto('about:blank'); // a change after '#' alone would not reload the page
+        await page.goto(`${WEB}${path}`);
+        const h1 = page.locator('h1').first();
+        await h1.waitFor({ timeout: 15000 });
+        await page.waitForLoadState('networkidle');
+        const title = await h1.innerText();
+        must(heading ? title === heading : title !== 'Something went wrong', `heading was "${title}"`);
+        await noOverflow(page);
+      }, onFail);
+    }
     let signedIn = false;
     await step(`${label}: sign in lands on /o/${org.slug}/dashboard`, async () => {
       await signIn(page);

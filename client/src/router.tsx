@@ -13,6 +13,7 @@ import { RouteError } from './components/RouteError';
 
 // Layouts
 const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })));
+const AccountLayout = lazy(() => import('./layouts/AccountLayout').then((m) => ({ default: m.AccountLayout })));
 const VoterLayout = lazy(() => import('./pages/voter').then((m) => ({ default: m.VoterLayout })));
 
 // Admin
@@ -67,9 +68,14 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <Navigate to="/vote" replace /> },
       { path: '/admin/login', element: withLayoutSuspense(<LoginPage />) },
-      { path: '/admin/forgot-password', element: withLayoutSuspense(<ForgotPasswordPage />) },
-      { path: '/admin/reset-password', element: withLayoutSuspense(<ResetPasswordPage />) },
-      { path: '/invite', element: withLayoutSuspense(<InvitePage />) },
+      {
+        element: withLayoutSuspense(<AccountLayout />),
+        children: [
+          { path: '/admin/forgot-password', element: withLayoutSuspense(<ForgotPasswordPage />) },
+          { path: '/admin/reset-password', element: withLayoutSuspense(<ResetPasswordPage />) },
+          { path: '/invite', element: withLayoutSuspense(<InvitePage />) },
+        ],
+      },
       { path: '/register', element: withLayoutSuspense(<RegisterOrganizationPage />) },
       {
         element: <ProtectedRoute />,

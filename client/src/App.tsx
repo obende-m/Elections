@@ -4,8 +4,8 @@ import { VotingSessionProvider } from './features/voting/VotingSessionContext';
 import { ConfirmProvider, ToastProvider } from './components/ui';
 import { router } from './router';
 
-// Note: the react-query provider lives in AdminLayout (the only place that uses it), which keeps
-// react-query out of the voter bundle.
+// Note: the react-query provider lives in the layouts that need it (AdminLayout, PlatformLayout and
+// AccountLayout), which keeps react-query out of the voter bundle.
 function App() {
   return (
     <AuthProvider>
