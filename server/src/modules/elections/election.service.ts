@@ -10,6 +10,7 @@ import { defaultReceiptPrefix, electionSettingsSchema, readElectionSettings } fr
 import { copyCandidatePhoto, storageConfigured } from '../../lib/storage';
 import { countPendingBallots } from '../../lib/ballotBox';
 import { providerFor } from '../../lib/messaging';
+import { voterPhoneKey } from '../../lib/phoneKey';
 
 /**
  * Every function here receives an election already resolved inside the caller's organisation
@@ -412,6 +413,7 @@ export async function duplicateElection(source: Election, input: DuplicateElecti
             fullName: v.fullName,
             email: v.email,
             phone: v.phone,
+            phoneKey: v.phoneKey ?? voterPhoneKey(v.phone),
             ward: v.ward,
             isActive: v.isActive,
           })),

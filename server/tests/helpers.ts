@@ -16,6 +16,7 @@ import app from '../src/app';
 import { prisma } from '../src/lib/prisma';
 import { hashPassword } from '../src/lib/password';
 import { signAccessToken } from '../src/lib/jwt';
+import { voterPhoneKey } from '../src/lib/phoneKey';
 
 export { prisma };
 export const PASSWORD = 'correct-horse-battery-staple';
@@ -93,8 +94,12 @@ export async function makeElection(organizationId: string, opts: { status?: 'DRA
   return { election, position, candidates };
 }
 
+let phoneSeq = 0;
+
+/** A voter with their own phone number: two voters on one roll never share one (D-034). */
 export async function makeVoter(election: { id: string; organizationId: string }, fullName = 'Test Voter') {
-  return prisma.voter.create({ data: { electionId: election.id, organizationId: election.organizationId, membershipNumber: uniq('M'), fullName, phone: '08012345678' } });
+  const phone = `0801${String(2345678 + phoneSeq++).padStart(7, '0')}`;
+  return prisma.voter.create({ data: { electionId: election.id, organizationId: election.organizationId, membershipNumber: uniq('M'), fullName, phone, phoneKey: voterPhoneKey(phone) } });
 }
 
 /** Path prefix for an election's admin API. */

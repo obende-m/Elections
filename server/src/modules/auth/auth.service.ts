@@ -40,27 +40,18 @@ async function createSession(userId: string): Promise<{ refreshToken: string; ex
 }
 
 /**
- * Accounts whose email equals `email` ignoring case, the exact spelling first. New accounts are always
- * stored in lowercase, but accounts carried over from the original system may differ only by case
- * (D-031), so a caller must decide what to do when there is more than one.
+ * The account with this email, ignoring letter case and surrounding spaces. The database allows only one
+ * account per email ignoring case (D-034), so there is never more than one.
  */
-async function accountsByEmail(email: string) {
-  const wanted = email.trim();
-  const rows = await prisma.user.findMany({ where: { email: { equals: wanted, mode: 'insensitive' } }, orderBy: { createdAt: 'asc' } });
-  return rows.sort((a, b) => Number(b.email === wanted) - Number(a.email === wanted));
+async function accountByEmail(email: string) {
+  return prisma.user.findFirst({ where: { email: { equals: email.trim(), mode: 'insensitive' } } });
 }
 
 export async function login(email: string, password: string): Promise<SessionResult> {
-  const candidates = (await accountsByEmail(email)).filter((u) => u.isActive);
-  // Usually one account. With accounts differing only by case: the exact spelling, else the one account
-  // whose password matches; anything still ambiguous is refused like a wrong password.
-  let user: (typeof candidates)[number] | null = null;
-  if (candidates.length === 1 || (candidates[0] && candidates[0].email === email.trim())) {
-    user = (await verifyPassword(candidates[0]!.passwordHash, password)) ? candidates[0]! : null;
-  } else if (candidates.length > 1) {
-    const verified = [];
-    for (const c of candidates) if (await verifyPassword(c.passwordHash, password).catch(() => false)) verified.push(c);
-    user = verified.length === 1 ? verified[0]! : null;
+  const account = await accountByEmail(email);
+  let user: NonNullable<typeof account> | null = null;
+  if (account?.isActive) {
+    user = (await verifyPassword(account.passwordHash, password)) ? account : null;
   } else {
     // Still burn an argon2 verification so response time doesn't reveal whether the account exists.
     await verifyPassword(await dummyHash(), password).catch(() => false);
@@ -125,11 +116,9 @@ export async function logout(rawRefreshToken: string | undefined): Promise<{ use
 
 /** Always resolves without revealing whether the email exists. Returns the raw token only for the caller to deliver (e.g. email); never logged. */
 export async function requestPasswordReset(email: string): Promise<string | null> {
-  // Case-insensitive, like sign-in. With accounts differing only by case, only the exact spelling gets a
-  // link (never an arbitrary one of them); the answer to the caller is the same either way.
-  const matches = (await accountsByEmail(email)).filter((u) => u.isActive);
-  const user = matches.length === 1 ? matches[0] : matches.find((u) => u.email === email.trim());
-  if (!user) return null;
+  // Case-insensitive, like sign-in.
+  const user = await accountByEmail(email);
+  if (!user?.isActive) return null;
 
   const rawToken = generateOpaqueToken(32);
   await prisma.user.update({

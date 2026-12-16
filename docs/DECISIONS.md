@@ -403,8 +403,8 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
   - The response never reveals which case applied.
 - **Password reset**: with case twins, only an exact spelling gets a link (never an arbitrary twin). The public answer is the same either way.
 - **The seed**: the first-admin seed lowercases its email and finds an existing account in any case.
-- **Duplicate report**: `server/scripts/find-email-case-duplicates.ts` (read-only, masked output) lists case twins, to be run on a copy of the migrated data in Phase 13.
-- **Not done**: no unique index on `lower(email)`. It would fail on existing twins, so it can be added once the migrated data has none.
+- **Duplicate report**: `server/scripts/find-duplicate-contacts.ts` (renamed from `find-email-case-duplicates.ts`; read-only, masked output) lists case twins, to be run on a copy of the migrated data in Phase 13.
+- **Superseded in part by D-034**: case twins can no longer exist, so sign-in and reset simply look up the one account.
 
 ## D-032 Access tokens renew silently; the profile is re-read while the workspace is open — Accepted (2026-12-04)
 
@@ -427,3 +427,27 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
 - The server still stores UTC.
 - Audit timestamps and similar "when did this happen" times stay in the viewer's own time zone.
 
+## D-034 One account per email, one voter per phone number in an election — Accepted (2026-12-04)
+
+- **Accounts**: the database allows only one account per email ignoring letter case (unique index on `lower(email)`). Sign-in and password reset look up that one account; the case-twin handling of D-031 is removed.
+- **Voters**: two voters on the same election's roll can never share a phone number.
+  - Numbers are compared as they are dialled (the international number, D-035): `0803 123 4567`, `2348031234567` and `+234 803 123 4567` are one number.
+  - Stored as `voters.phoneKey`, unique per election. Voters without a phone are not affected, and the same number may appear in different elections.
+  - Adding or editing a voter onto a number already on the roll is refused (409, `PHONE_IN_USE`) with the other voter's name and number. Import reports such rows as invalid, naming the other row or voter.
+  - Copying an election with its roll keeps each phone and its key.
+- **Why**: a voting link goes to the phone. Two voters on one number means one person receives both links, so one person could cast two ballots.
+- **Trade-off**: family members or colleagues who share a phone cannot both be on one roll with that number. One of them needs their own number, or no phone (and an email instead).
+- **Existing data**: migration `20261205000000_unique_contacts` stops with a clear message if accounts share an email or voters on one roll share a phone. `server/scripts/find-duplicate-contacts.ts` lists them (masked) so they can be fixed first; every statement in the migration can safely run again. The backfill reads numbers written without a country code with the organisation's default calling code, else 234.
+- **Not done**: voter email addresses may still be shared within an election.
+
+## D-035 Voter phone numbers from any country, checked and stored in international form — Accepted (2026-12-04)
+
+- **Before**: numbers were stored exactly as typed and turned into an international number only when a message was sent, always assuming Nigeria (`WHATSAPP_DEFAULT_COUNTRY_CODE`, default 234). The organisation's own "default country calling code" setting was not used. A member abroad entered the local way (a UK `07911 123456`) became `+234 7911 123456`: their link never arrived, and could reach a stranger with that number. Typos were found only when sending failed.
+- **Now** (`server/src/lib/phoneKey.ts`, library `libphonenumber-js`, pinned):
+  - every number is turned into its full international form when it is added, edited or imported, and checked against that country's numbering rules;
+  - numbers in any country are accepted with their country code (`+44 7911 123456`, `0044…`, or `447911123456` without the plus);
+  - numbers without a country code use the **organisation's** default calling code, else `WHATSAPP_DEFAULT_COUNTRY_CODE`, else 234;
+  - a number that cannot exist is refused (400, `PHONE_INVALID`; in imports the row is listed) with advice to add the country code;
+  - the voter's `phone` is stored as the international number, so admins see exactly what will be dialled, and SMS, WhatsApp and phone codes go to that number.
+- Changing the organisation's default calling code later does not change numbers already stored.
+- **Existing data** is not refused: old numbers keep working as before (sent with the old rules). `scripts/find-duplicate-contacts.ts` lists those that are not valid numbers so they can be corrected; editing a voter stores the checked number.

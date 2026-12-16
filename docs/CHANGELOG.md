@@ -4,6 +4,35 @@ Chronological record of every change made to the platform copy. The IDA original
 
 ---
 
+## 2026-12-04 — Voter phone numbers from any country
+
+**What & why**: members of one organisation can live in different countries (D-035). Numbers were stored as typed and always read as Nigerian when sending, so a member abroad entered the local way never got their link, and it could reach a stranger.
+
+- Numbers are checked and stored in international form on add, edit and import (`lib/phoneKey.ts`, `libphonenumber-js` 1.13.17 pinned). Any country with its code; numbers without one use the organisation's default calling code (until now unused), else the server's, else 234.
+- A number that cannot exist is refused with advice to add the country code (`PHONE_INVALID`; listed in import reports).
+- Messages and phone codes go to the stored international number.
+- The upgrade's backfill uses each organisation's calling code; the duplicate report also lists numbers that are not valid.
+- Admin screens explain the country code (voter form, import, organisation settings).
+
+**Tests**: fresh DB, 19 migrations; no drift; **`npm test` 234/234** ✅ (5 new in `voter-phone-unique`). Client typecheck and build ✅.
+
+---
+
+## 2026-12-04 — One account per email; no shared phone numbers on a roll
+
+**What & why**: the owner asked that accounts never share an email and voters never share a phone number (D-034). A voting link goes to the phone, so two voters on one number would let one person cast two ballots.
+
+- **Accounts**: unique index on `lower(email)`; sign-in and reset look up the single account (the D-031 twin handling is removed).
+- **Voters**: new `voters.phoneKey` (the number as dialled, `lib/phoneKey.ts`), unique per election. Add, edit and import refuse a number already on the roll with a clear message; copying an election keeps the keys. A simultaneous duplicate is answered 409, not 500.
+- **Migration** `20261205000000_unique_contacts` backfills the keys and stops with a clear message if existing data has duplicates; `scripts/find-duplicate-contacts.ts` (renamed from `find-email-case-duplicates.ts`) lists them, masked.
+- Test voters now each get their own phone number.
+
+**Tests**
+- Server: fresh DB, 19 migrations; no drift; **`npm test` 229/229** ✅ (new `voter-phone-unique`, 6 tests; `auth-email-case` updated).
+- The migration was checked against an account pair and a phone pair: it stops with the message each time, and applies once they are fixed.
+
+---
+
 ## 2026-12-04 — Sign-in email case, schedule time zone, role changes, link previews, end-to-end script, react-router 7
 
 **What & why**: the owner asked for the open smaller items to be fixed. While doing so, a bigger bug turned up: the client signed people out 15 minutes after signing in (D-032).
@@ -12,7 +41,7 @@ Chronological record of every change made to the platform copy. The IDA original
   - an exact spelling wins among accounts that differ only by case, else the one whose password matches; anything ambiguous is refused;
   - password reset gives a link only to an exact spelling when such accounts exist;
   - the seed lowercases its email;
-  - new read-only `server/scripts/find-email-case-duplicates.ts`.
+  - new read-only `server/scripts/find-email-case-duplicates.ts` (renamed `find-duplicate-contacts.ts` in the next entry).
 - **Schedules in the organisation's time zone (D-033)**: the schedule fields, the summary, the sidebar card, the dashboard countdown and the activity chart. DST gaps and repeated hours are handled.
 - **Role changes appear without a reload (D-032)**: the profile is re-read on tab focus and every minute while visible, and applied only when it changed.
 - **Silent session renewal (D-032)**:

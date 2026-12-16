@@ -80,7 +80,7 @@ export function VoterFormModal({ open, onClose, voter, onSuccess }: VoterFormMod
         <Field label={settings.voterIdLabel} error={errors.membershipNumber?.message} {...register('membershipNumber')} />
         <Field label="Full Name" error={errors.fullName?.message} {...register('fullName')} />
         <Field label="Email Address" type="email" error={errors.email?.message} {...register('email')} />
-        <Field label="Phone Number" error={errors.phone?.message} {...register('phone')} />
+        <Field label="Phone Number" type="tel" hint="For a number in another country, include the country code, e.g. +44 7911 123456." error={errors.phone?.message} {...register('phone')} />
         {settings.voterGroupLabel && <Field label={settings.voterGroupLabel} error={errors.ward?.message} {...register('ward')} />}
         <FormError message={submitError} />
         <div className="flex flex-wrap justify-end gap-3 pt-2">

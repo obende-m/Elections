@@ -8,7 +8,7 @@ import { applyScheduledTransition } from '../../lib/election';
 import { organizationIdOfElection } from '../../lib/organization';
 import { readElectionSettings } from '../../lib/electionSettings';
 import { maskPhone } from '../../lib/messaging';
-import { toE164 } from '../../lib/whatsapp';
+import { callingCodeFor, dialableNumber, invalidPhoneMessage, parsePhone } from '../../lib/phoneKey';
 import type { Actor } from '../../lib/actor';
 import type { CreateVoterInput, ListVotersQuery, UpdateVoterInput } from './voter.validation';
 
@@ -22,6 +22,27 @@ export function votingLinkFor(rawToken: string): string {
 // ---------------------------------------------------------------------------
 // Voter CRUD
 // ---------------------------------------------------------------------------
+
+/**
+ * A phone number as entered by an admin -> the international number stored for the voter (D-035), or null
+ * when there is none. A number that cannot exist is refused rather than sent to the wrong person.
+ */
+export async function checkedPhone(organizationId: string, input: string | null | undefined): Promise<string | null> {
+  const callingCode = await callingCodeFor(organizationId);
+  const parsed = parsePhone(input, callingCode);
+  if (parsed.kind === 'invalid') throw new AppError(invalidPhoneMessage(String(input).trim(), callingCode), 400, 'PHONE_INVALID');
+  return parsed.kind === 'valid' ? parsed.e164 : null;
+}
+
+/** Two voters on one roll never share a phone number (D-034); the database enforces it too. */
+export async function assertPhoneFree(electionId: string, phoneKey: string | null, exceptVoterId?: string) {
+  if (!phoneKey) return;
+  const other = await prisma.voter.findFirst({
+    where: { electionId, phoneKey, ...(exceptVoterId ? { id: { not: exceptVoterId } } : {}) },
+    select: { fullName: true, membershipNumber: true },
+  });
+  if (other) throw new AppError(`This phone number is already used by ${other.fullName} (${other.membershipNumber}) in this election. Each voter needs their own number.`, 409, 'PHONE_IN_USE');
+}
 
 // ---------------------------------------------------------------------------
 // "Link sent": only true once the voter's CURRENT link has actually gone out, either accepted by
@@ -118,15 +139,19 @@ export async function createVoter(electionId: string, input: CreateVoterInput, a
     where: { electionId_membershipNumber: { electionId, membershipNumber: input.membershipNumber } },
   });
   if (existing) throw new AppError('A voter with this membership number already exists', 409);
+  const organizationId = await organizationIdOfElection(electionId);
+  const phoneKey = await checkedPhone(organizationId, input.phone);
+  await assertPhoneFree(electionId, phoneKey);
 
   const voter = await prisma.voter.create({
     data: {
       electionId,
-      organizationId: await organizationIdOfElection(electionId),
+      organizationId,
       membershipNumber: input.membershipNumber,
       fullName: input.fullName,
       email: input.email || undefined,
-      phone: input.phone || undefined,
+      phone: phoneKey ?? undefined,
+      phoneKey,
       ward: input.ward || undefined,
       isActive: input.isActive ?? true,
     },
@@ -155,6 +180,8 @@ export async function updateVoter(
 ) {
   await assertElectionNotLocked(electionId);
   const voter = await getVoter(electionId, voterId);
+  const phoneKey = input.phone !== undefined ? await checkedPhone(voter.organizationId, input.phone) : undefined;
+  if (phoneKey !== undefined) await assertPhoneFree(electionId, phoneKey, voter.id);
 
   const updated = await prisma.voter.update({
     where: { id: voter.id },
@@ -162,7 +189,7 @@ export async function updateVoter(
       ...(input.membershipNumber !== undefined ? { membershipNumber: input.membershipNumber } : {}),
       ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
       ...(input.email !== undefined ? { email: input.email || null } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone || null } : {}),
+      ...(input.phone !== undefined ? { phone: phoneKey, phoneKey } : {}),
       ...(input.ward !== undefined ? { ward: input.ward || null } : {}),
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
     },
@@ -583,7 +610,7 @@ export async function resolveVotingToken(rawToken: string, req?: import('express
       voterIdLabel: settings.voterIdLabel,
       otpRequired: settings.otpMode === 'SMS',
     },
-    ...(settings.otpMode === 'SMS' ? { otpPhone: maskPhone(toE164(token.voter.phone)) } : {}),
+    ...(settings.otpMode === 'SMS' ? { otpPhone: maskPhone(dialableNumber(token.voter)) } : {}),
     organization: { name: token.organization.name, logoUrl: token.organization.logoUrl, timeZone: token.organization.timezone },
   };
 }

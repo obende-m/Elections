@@ -256,7 +256,7 @@ export function OrganizationPage() {
               </select>
               <span className="block text-[0.75rem] text-secondary">Schedules, messages and reports use this time zone.</span>
             </label>
-            <Field label="Default country calling code" hint="Used for phone numbers on the voter roll without one, e.g. 234" inputMode="numeric" value={form.defaultCountryCode} onChange={set('defaultCountryCode')} maxLength={4} />
+            <Field label="Default country calling code" hint="Used for voter phone numbers written without a country code, e.g. 234. Numbers in other countries are entered with their own code (+44…)." inputMode="numeric" value={form.defaultCountryCode} onChange={set('defaultCountryCode')} maxLength={4} />
           </fieldset>
           {canEdit && (
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-outline-variant pt-5">

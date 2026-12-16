@@ -2,7 +2,7 @@ import type { DistributionAudience, DistributionKind, Election, Prisma, Recipien
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../middleware/errorHandler';
 import { writeAuditLog } from '../../lib/audit';
-import { toE164 } from '../../lib/whatsapp';
+import { dialableNumber } from '../../lib/phoneKey';
 import { CHANNELS, maskDestination, maskEmail, maskPhone, type Channel } from '../../lib/messaging';
 import { emailRouteFor, resolveProvider } from '../../lib/messaging/routing';
 import type { Actor } from '../../lib/actor';
@@ -19,9 +19,9 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SENDABLE_STATUSES: Election['status'][] = ['DRAFT', 'ACTIVE', 'PAUSED'];
 
 /** Where a voter can be reached on one channel, or null. */
-export function destinationFor(channel: Channel, voter: Pick<Voter, 'phone' | 'email'>): string | null {
+export function destinationFor(channel: Channel, voter: Pick<Voter, 'phone' | 'email'> & { phoneKey?: string | null }): string | null {
   if (channel === 'EMAIL') return voter.email && EMAIL_RE.test(voter.email) ? voter.email.trim() : null;
-  return toE164(voter.phone);
+  return dialableNumber(voter);
 }
 
 export function assertCanDistribute(election: Election) {
@@ -194,7 +194,7 @@ export async function getCampaign(electionId: string, campaignId: string, query:
       skip: (query.page - 1) * query.pageSize,
       take: query.pageSize,
       include: {
-        voter: { select: { fullName: true, membershipNumber: true, phone: true, email: true, votingStatus: true } },
+        voter: { select: { fullName: true, membershipNumber: true, phone: true, phoneKey: true, email: true, votingStatus: true } },
         messageLogs: { orderBy: { createdAt: 'asc' }, select: { channel: true, status: true, provider: true, toNumber: true, errorCode: true, createdAt: true, updatedAt: true } },
       },
     }),
@@ -207,7 +207,7 @@ export async function getCampaign(electionId: string, campaignId: string, query:
       voterId: r.voterId,
       fullName: r.voter.fullName,
       membershipNumber: r.voter.membershipNumber,
-      phone: maskPhone(toE164(r.voter.phone) ?? r.voter.phone),
+      phone: maskPhone(dialableNumber(r.voter) ?? r.voter.phone),
       email: maskEmail(r.voter.email),
       hasVoted: r.voter.votingStatus === 'VOTED',
       status: r.status,

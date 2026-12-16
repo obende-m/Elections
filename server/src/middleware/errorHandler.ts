@@ -40,6 +40,8 @@ export const errorHandler = (
 ) => {
   if (err instanceof StorageUnavailableError) err = new AppError('Image uploads are not set up on this server yet.', 503);
   else if (err instanceof InvalidImageError) err = new AppError(err.message, 400);
+  // A unique rule the service checks first (e.g. a voter's phone, D-034) can still be hit by two requests at once.
+  else if (err?.code === 'P2002' && err?.name === 'PrismaClientKnownRequestError') err = new AppError('This conflicts with an existing record. Refresh and try again.', 409);
   const isMulterError = err instanceof MulterError;
   const statusCode = err.statusCode || (isMulterError ? 400 : 500);
   // Only AppError (and known-safe library errors like Multer's) messages are client-safe;

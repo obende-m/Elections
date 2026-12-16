@@ -5,7 +5,7 @@ import { AppError } from '../../middleware/errorHandler';
 import { writeAuditLog } from '../../lib/audit';
 import { readElectionSettings } from '../../lib/electionSettings';
 import { maskPhone, providerFor, ProviderError, scrub } from '../../lib/messaging';
-import { toE164 } from '../../lib/whatsapp';
+import { dialableNumber } from '../../lib/phoneKey';
 import { getValidToken } from '../voters/voter.service';
 
 type Req = import('express').Request;
@@ -86,7 +86,7 @@ const audit = (action: string, token: { id: string; voterId: string; electionId:
 /** Sends (or re-sends) a code to the voter's registered phone. */
 export async function requestOtp(rawToken: string, req?: Req) {
   const { token, election } = await loadForOtp(rawToken, req);
-  const phone = toE164(token.voter.phone);
+  const phone = dialableNumber(token.voter);
   if (!phone) throw new AppError('There is no usable phone number on the voter roll for you. Please contact your electoral committee.', 409, 'NO_PHONE');
   const provider = providerFor('SMS');
   if (!provider?.sendText) throw new AppError('Phone verification is temporarily unavailable. Please contact your electoral committee.', 503);

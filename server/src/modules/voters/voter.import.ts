@@ -5,6 +5,7 @@ import { writeAuditLog } from '../../lib/audit';
 import { assertElectionNotLocked } from '../../lib/electionLock';
 import { organizationIdOfElection } from '../../lib/organization';
 import { readElectionSettings } from '../../lib/electionSettings';
+import { callingCodeFor, invalidPhoneMessage, parsePhone } from '../../lib/phoneKey';
 import type { Actor } from './voter.service';
 
 interface RawRow {
@@ -158,12 +159,15 @@ export async function importVoters(
   const organizationId = await organizationIdOfElection(electionId);
   const settings = readElectionSettings((await prisma.election.findUniqueOrThrow({ where: { id: electionId }, select: { settings: true } })).settings);
   const aliases = aliasesFor(settings);
+  const callingCode = await callingCodeFor(organizationId);
 
   const isExcel = /\.xlsx$/i.test(file.originalname) || file.mimetype.includes('sheet');
   const rawRows = isExcel ? await rowsFromExcel(file.buffer) : rowsFromCsv(file.buffer);
 
   const report: ImportReport = { totalRows: rawRows.length, imported: [], updated: [], skipped: [], duplicates: [], invalid: [] };
   const seenInFile = new Set<string>();
+  // Two voters on one roll never share a phone number (D-034): phone key -> the row that used it.
+  const phonesInFile = new Map<string, { row: number; membershipNumber: string }>();
 
   for (let i = 0; i < rawRows.length; i++) {
     const rowNumber = i + 2; // account for the header row
@@ -184,6 +188,31 @@ export async function importVoters(
       where: { electionId_membershipNumber: { electionId, membershipNumber: row.membershipNumber } },
     });
 
+    // Stored as the full international number (D-035); a number that cannot exist is reported, not guessed.
+    const parsedPhone = parsePhone(row.phone, callingCode);
+    if (parsedPhone.kind === 'invalid') {
+      report.invalid.push({ row: rowNumber, reason: invalidPhoneMessage(row.phone!, callingCode) });
+      continue;
+    }
+    const phoneKey = parsedPhone.kind === 'valid' ? parsedPhone.e164 : null;
+    row.phone = phoneKey ?? undefined;
+    if (phoneKey) {
+      const earlier = phonesInFile.get(phoneKey);
+      if (earlier) {
+        report.invalid.push({ row: rowNumber, reason: `Phone number ${row.phone} is also given for ${earlier.membershipNumber} (row ${earlier.row}). Each voter needs their own number.` });
+        continue;
+      }
+      const other = await prisma.voter.findFirst({
+        where: { electionId, phoneKey, ...(existing ? { id: { not: existing.id } } : {}) },
+        select: { membershipNumber: true },
+      });
+      if (other) {
+        report.invalid.push({ row: rowNumber, reason: `Phone number ${row.phone} is already used by ${other.membershipNumber} in this election. Each voter needs their own number.` });
+        continue;
+      }
+      phonesInFile.set(phoneKey, { row: rowNumber, membershipNumber: row.membershipNumber });
+    }
+
     if (!existing) {
       await prisma.voter.create({
         data: {
@@ -193,6 +222,7 @@ export async function importVoters(
           fullName: row.fullName,
           email: row.email,
           phone: row.phone,
+          phoneKey,
           ward: row.ward,
           isActive: row.isActive,
         },
@@ -215,7 +245,7 @@ export async function importVoters(
 
     await prisma.voter.update({
       where: { id: existing.id },
-      data: { fullName: row.fullName, email: row.email, phone: row.phone, ward: row.ward, isActive: row.isActive },
+      data: { fullName: row.fullName, email: row.email, phone: row.phone, phoneKey, ward: row.ward, isActive: row.isActive },
     });
     report.updated.push({ row: rowNumber, membershipNumber: row.membershipNumber });
   }

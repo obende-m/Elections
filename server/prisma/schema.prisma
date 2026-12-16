@@ -209,6 +209,8 @@ model OrganizationMembership {
   @@map("organization_memberships")
 }
 
+/// At most one account per email ignoring letter case: unique index on lower(email) in migration
+/// 20261205000000_unique_contacts (D-034).
 model User {
   id                     String                   @id @default(uuid())
   email                  String                   @unique
@@ -359,6 +361,9 @@ model Voter {
   fullName         String
   email            String?
   phone            String?
+  /// The phone as it is dialled (E.164, from lib/phoneKey), so "0803…" and "+234 803…" are one number.
+  /// Unique per election: two voters on one roll never share a phone (D-034). Null when there is no phone.
+  phoneKey         String?
   ward             String? // e.g. Ward 01 - Okore
   isActive         Boolean           @default(true)
   votingStatus     VoterVotingStatus @default(NOT_ISSUED)
@@ -371,6 +376,7 @@ model Voter {
   messageLogs            MessageLog[]
 
   @@unique([electionId, membershipNumber])
+  @@unique([electionId, phoneKey])
   // Target of VotingToken/Vote/MessageLog (voterId, electionId): those rows can only point at a
   // voter on the same election's roll.
   @@unique([id, electionId])

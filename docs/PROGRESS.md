@@ -40,7 +40,7 @@ Rough completion against the full brief: about 88%.
 | 12 Frontend | Workspace addresses `/o/:orgSlug/...` (D-029), Organisation settings tabs, announcement banner; IDA artwork replaced; clicked through in a browser |
 
 **Verification**:
-- 2026-12-04: fresh DB, 18 migrations; no drift; **223/223 tests**; client builds; `e2e/smoke.mjs` 79/79 against the local demo; client audit clean.
+- 2026-12-04: fresh DB, 19 migrations; no drift; **234/234 tests**; client builds; `e2e/smoke.mjs` 79/79 against the local demo; client audit clean.
 - 2026-12-03: fresh DB, 17 migrations; no drift; 212/212 tests; client builds; browser click-through of workspace, console and voter flow at desktop and phone widths.
 - 2026-11-23 (not re-run since): legacy rehearsal kept the original data byte-identical.
 
@@ -63,7 +63,7 @@ Phases 2 to 10, 12 and the automated part of 16 are done. Still open:
 7. Fixed 2026-12-04 (D-032): role and membership changes reach the navigation within a minute (or on returning to the tab); access tokens renew silently instead of signing people out after 15 minutes.
 8. Fixed in 2.4: tenant RLS policies are built (D-024). Fixed 2026-12-04: the end-to-end script is rebuilt in the repository (`e2e/`) for the current flow.
 10. Fixed 2026-12-04 (D-030): reloading during a session refresh no longer signs the person out.
-9. Fixed 2026-12-04 (D-031): sign-in ignores email letter case. Run `scripts/find-email-case-duplicates.ts` on the migrated data (Phase 13).
+9. Fixed 2026-12-04 (D-031, D-034): sign-in ignores email letter case, and only one account per email is allowed. Voters on one roll can no longer share a phone number, and numbers from any country are checked and stored in international form (D-035). Run `scripts/find-duplicate-contacts.ts` on the migrated data before migrating (Phase 13).
 11. Fixed 2026-12-04: link previews use absolute URLs when `VITE_PUBLIC_SITE_URL` is set; react-router upgraded to 7 (client audit clean).
 
 ## Blockers

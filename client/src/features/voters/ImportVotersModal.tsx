@@ -52,7 +52,8 @@ export function ImportVotersModal({ open, onClose }: ImportVotersModalProps) {
           <p className="text-body-md text-secondary">
             Upload a CSV or Excel file with columns for {settings.voterIdLabel}, Full Name, Phone Number, Email Address (optional)
             {settings.voterGroupLabel ? `, ${settings.voterGroupLabel}` : ''} and Status (Active/Inactive). Rows whose {settings.voterIdLabel.toLowerCase()} already
-            exists are updated; new ones are added.
+            exists are updated; new ones are added. Write numbers in another country with their country code (e.g. +44 7911 123456);
+            each voter needs their own number.
           </p>
           <button
             type="button"
