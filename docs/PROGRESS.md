@@ -1,6 +1,6 @@
 # Progress — Election Management Platform
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-16_
 
 ## Overall
 **Multi-tenant core in place.** Several organisations can now coexist. Isolation is enforced by the database (composite FKs, RLS against the Supabase Data API) and by the API (membership-resolved routes and a permission matrix), and it is proven by a dedicated cross-tenant test suite.
@@ -40,6 +40,7 @@ Rough completion against the full brief: about 88%.
 | 12 Frontend | Workspace addresses `/o/:orgSlug/...` (D-029), Organisation settings tabs, announcement banner; IDA artwork replaced; clicked through in a browser |
 
 **Verification**:
+- 2026-12-16: full run as a non-superuser database user; 19 migrations; no drift; **239/239 tests**; `e2e/smoke.mjs` 79/79; local load test up to 1,000 voters at once with every vote counted exactly once (D-036).
 - 2026-12-04: fresh DB, 19 migrations; no drift; **234/234 tests**; client builds; `e2e/smoke.mjs` 79/79 against the local demo; client audit clean.
 - 2026-12-03: fresh DB, 17 migrations; no drift; 212/212 tests; client builds; browser click-through of workspace, console and voter flow at desktop and phone widths.
 - 2026-11-23 (not re-run since): legacy rehearsal kept the original data byte-identical.
@@ -51,7 +52,7 @@ Phases 2 to 10, 12 and the automated part of 16 are done. Still open:
 
 ## Pending (recommended order)
 1. **Phase 13**: IDA migration rehearsal on a real dump (needs the owner).
-2. The production-readiness items: load test, backup/restore drill, provider sandbox, external review of the secret ballot.
+2. The production-readiness items: hosting (see `DEPLOYMENT.md`), a load test on the hosted server (done locally), backup/restore drill, provider sandbox, external review of the secret ballot.
 
 ## Known issues
 1. Fixed in Phase 7: raw voting links can no longer be retrieved (G2), and the delivery webhook exists (G3).

@@ -14,8 +14,10 @@ import { voterPublicRouter } from './modules/voters/voter.routes';
 import { votingPublicRouter } from './modules/voting/voting.routes';
 import { errorHandler } from './middleware/errorHandler';
 import { prisma } from './lib/prisma';
+import { assertProductionConfig } from './lib/productionConfig';
 
 dotenv.config();
+assertProductionConfig();
 
 const app = express();
 const port = process.env.PORT || 3001;
@@ -96,9 +98,13 @@ app.use('/api', (_req, res) => {
 app.use(errorHandler);
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(port, () => {
+  const server = app.listen(port, () => {
     console.log(`[Server]: Security protocol listening on port ${port}`);
   });
+  // Longer than the hosting proxy keeps idle connections: otherwise it can reuse one just as Node closes it,
+  // and the visitor sees a random 502.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   // Sends queued voting links in the background (D-008). Tests drive the queue explicitly instead.
   startDistributionWorker();
 }

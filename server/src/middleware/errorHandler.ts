@@ -42,6 +42,8 @@ export const errorHandler = (
   else if (err instanceof InvalidImageError) err = new AppError(err.message, 400);
   // A unique rule the service checks first (e.g. a voter's phone, D-034) can still be hit by two requests at once.
   else if (err?.code === 'P2002' && err?.name === 'PrismaClientKnownRequestError') err = new AppError('This conflicts with an existing record. Refresh and try again.', 409);
+  // No database connection became free in time (P2024 pool, P2028 transaction start): overload, not a fault in the request.
+  else if (err?.code === 'P2024' || err?.code === 'P2028') err = new AppError('The server is very busy right now. Please wait a moment and try again.', 503, 'BUSY');
   const isMulterError = err instanceof MulterError;
   const statusCode = err.statusCode || (isMulterError ? 400 : 500);
   // Only AppError (and known-safe library errors like Multer's) messages are client-safe;

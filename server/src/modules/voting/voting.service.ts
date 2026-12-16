@@ -176,6 +176,22 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
 
     await tx.voter.update({ where: { id: token.voterId }, data: { votingStatus: 'VOTED' } });
 
+    // Inside the transaction: a recorded vote always has its audit row, and nothing after the commit can fail and
+    // tell the voter their recorded vote was not accepted (found by load testing).
+    // Before the tallies, whose rows every voter updates: they should stay locked as briefly as possible.
+    await writeAuditLog({
+      action: 'VOTE_CAST',
+      actorId: token.voterId,
+      actorRole: 'VOTER',
+      actorName: token.voter.fullName,
+      targetType: 'VOTING_TOKEN',
+      targetId: token.id,
+      electionId: token.electionId,
+      // A secret ballot's audit row records only that this voter voted: no receipt, no count of positions chosen.
+      metadata: secret ? { ballotSecrecy: 'SECRET' } : { referenceNumber, positionsVoted: input.selections.filter((s) => s.candidateIds.length > 0).length },
+      req,
+    }, tx);
+
     if (secret) {
       // SECRET: only participation is recorded here. The choices go into the sealed ballot box and become
       // anonymous votes in a later, separate counting transaction (lib/ballotBox.ts, D-022).
@@ -191,19 +207,6 @@ export async function castVote(rawToken: string, input: CastVoteInput, req?: imp
     // "Unable to start a transaction in the given time" (Prisma's default is only 2 s). A failed start
     // consumes nothing - the token stays valid - but waiting is a far better voter experience.
   }, { maxWait: 20000, timeout: 20000 });
-
-  await writeAuditLog({
-    action: 'VOTE_CAST',
-    actorId: token.voterId,
-    actorRole: 'VOTER',
-    actorName: token.voter.fullName,
-    targetType: 'VOTING_TOKEN',
-    targetId: token.id,
-    electionId: token.electionId,
-    // A secret ballot's audit row records only that this voter voted: no receipt, no count of positions chosen.
-    metadata: secret ? { ballotSecrecy: 'SECRET' } : { referenceNumber, positionsVoted: input.selections.filter((s) => s.candidateIds.length > 0).length },
-    req,
-  });
 
   if (secret) await countIfBatchReady({ id: token.electionId, organizationId: token.organizationId });
 

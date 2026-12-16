@@ -20,14 +20,17 @@ export interface AuditLogEntry {
   req?: Request;
 }
 
-/** Writes a single AuditLog row. Every security-relevant action in the system should call this. */
-export async function writeAuditLog(entry: AuditLogEntry): Promise<void> {
+/**
+ * Writes a single AuditLog row. Every security-relevant action in the system should call this.
+ * Pass a transaction as `db` to make the action and its record succeed or fail together.
+ */
+export async function writeAuditLog(entry: AuditLogEntry, db: Pick<Prisma.TransactionClient, 'auditLog'> = prisma): Promise<void> {
   const ipAddress = entry.req?.ip;
   const userAgent = entry.req?.get('user-agent');
   // Every signed-in actor (not a voter, who has no User row) links back to the User table.
   const isUserActor = entry.actorId !== undefined && entry.actorRole !== undefined && entry.actorRole !== 'VOTER';
 
-  await prisma.auditLog.create({
+  await db.auditLog.create({
     data: {
       action: entry.action,
       actorId: entry.actorId,

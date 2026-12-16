@@ -1,92 +1,151 @@
-# Deployment
+# Deployment guide
 
-> **Platform note (2026-11-23):** this guide came over from the original IDA system. Its hosting steps still apply,
-> **but use a new Supabase project, Render service (`election-platform-server`) and Vercel project, never IDA's.**
-> Roles have changed:
-> - `SEED_ADMIN_*` now creates the first **platform** super admin, once (see `server/prisma/seed.ts`).
-> - Organisations, their owners and committees are managed in the app.
-> - "Super Admin" below means an organisation owner or committee chair.
->
-> See `docs/ARCHITECTURE.md` and `docs/PROGRESS.md`. A platform-specific deployment guide replaces this before any hosted demo.
+Where everything runs:
 
-Stack: **Vercel** (frontend), **Render** (backend), **Supabase** (Postgres + Storage). No custom
-domain yet — deploying on default `*.vercel.app` / `*.onrender.com` domains, which are cross-site
-from each other. That's handled by `COOKIE_SAME_SITE=none` (see `server/.env.example` and
-`server/src/middleware/csrfOrigin.ts`) — no further action needed unless you later move to a custom
-domain (see the last section).
+| Part | Service | Address (example) |
+|---|---|---|
+| Website | Vercel | `https://app.example.org` |
+| Server | Render | `https://api.example.org` |
+| Database and images | Supabase | (not public) |
+| Email | Resend | sends from `elections@example.org` |
+| SMS / WhatsApp (optional) | Twilio | |
 
-## One-time prerequisites
+Use **new** projects for all of them. Never reuse or connect to the original IDA system's.
 
-1. A Supabase project with:
-   - A Postgres database — copy the pooled connection string (`DATABASE_URL`) and direct connection
-     string (`DIRECT_URL`) from Supabase's connection settings.
-   - A **public-read** Storage bucket named `candidate-photos` (or your own name — see
-     `SUPABASE_PHOTOS_BUCKET`), plus the project's `SUPABASE_URL` and **service role** key (not the
-     anon key — this is server-only and must never reach the client).
-2. Generate two secrets: `JWT_SECRET` and `TOKEN_ENCRYPTION_KEY` — commands for both are in
-   `server/.env.example`.
+**Use your own domain from the first day.** Sign-in keeps admins signed in with a cookie. If the website and
+server are on unrelated addresses (`*.vercel.app` and `*.onrender.com`), Safari and private windows block it, and
+admins are signed out whenever they reload. Voters are not affected, since they do not sign in.
 
-## Backend — Render
+## 1. Supabase (database and images)
 
-1. Connect this repo in Render and use the **Blueprint** flow (`server/render.yaml` is already
-   checked in — it sets the root directory, build/start commands, and health check for you).
-2. Render will prompt for every env var listed in `render.yaml` (all `sync: false`, i.e. secrets).
-   Fill in the values from the prerequisites above. Set `CLIENT_URL` and `VOTING_LINK_BASE_URL` to
-   your Vercel URL once you know it (step below) — `CLIENT_URL` is also what CORS and
-   `requireTrustedOrigin` check every request's `Origin` header against, so it must match exactly.
-3. First deploy runs `prisma migrate deploy` automatically (via `startCommand`) before the server
-   starts — this applies the schema to your Supabase database. It's idempotent, safe on every
-   subsequent deploy too.
-4. Note the deployed URL (e.g. `https://ida-voting-server.onrender.com`) for the next step.
+1. Create a project. Pick the **Frankfurt (eu-central-1)** region, the same as the server in `server/render.yaml`.
+   If you prefer another region, change both: distance between them slows every page.
+2. Choose a plan with daily backups before a real election, and check that the plan does not pause idle projects.
+3. From **Connect**, copy two connection strings and put the database password in each:
 
-## Frontend — Vercel
+   | Setting | Use | Add at the end |
+   |---|---|---|
+   | `DATABASE_URL` | Transaction pooler (port 6543) | `?pgbouncer=true&connection_limit=10&pool_timeout=30` |
+   | `DIRECT_URL` | Session pooler (port 5432) | nothing |
 
-1. Import this repo as a Vercel project. **This repo is a monorepo** — in the project's Settings →
-   General, set **Root Directory** to `client`. (This is a one-time dashboard setting; there's no
-   file-based equivalent for monorepo root selection.)
-2. `client/vercel.json` is already checked in and handles client-side routing (React Router) —
-   without it, refreshing on any deep link like `/vote/verify` would 404.
-3. Set the environment variable `VITE_API_URL` to your Render URL + `/api`, e.g.
-   `https://your-api.onrender.com/api`, and `VITE_PUBLIC_SITE_URL` to the frontend's own address
-   (e.g. `https://elections.example.org`) so link previews in WhatsApp and other apps show the image
-   (see `client/.env.example`).
-4. Deploy. Then go back to Render and set `CLIENT_URL`/`VOTING_LINK_BASE_URL` to this Vercel URL if
-   you hadn't already, and redeploy the backend so CORS/cookies/voting links all point at the right
-   place.
+   Do not use the "direct connection" string: by default it needs IPv6, which Render does not offer.
+   If the password contains characters such as `@ : / ? #`, URL-encode them.
+4. In **Storage**, create a **public** bucket named `candidate-photos`.
+5. From the project's API settings, copy the project URL and the **service role** (secret) key. The key gives full
+   access: it goes into Render only.
 
-## After first deploy
+Tables are created by the server on its first start. Do not create any by hand.
 
-- Log in with the `SEED_ADMIN_*` credentials and **change the password immediately**.
-- Create the `candidate-photos` bucket in Supabase before uploading any candidate photos (Module 1)
-  — the backend expects it to already exist.
+## 2. Resend (email)
 
-## Upgrading to a custom domain later
+1. Add your domain in Resend and create the DNS records it shows. Wait until it says verified.
+2. Create an API key with "Sending access".
 
-If you register a domain (e.g. `igarra-da.org`) and deploy the frontend/backend as subdomains of it
-(`app.igarra-da.org` + `api.igarra-da.org`), they become "same-site" for cookie purposes. At that
-point:
-1. Set `COOKIE_SAME_SITE=strict` on Render (back to the stricter default).
-2. Point DNS for both subdomains.
-3. Update `CLIENT_URL`/`VOTING_LINK_BASE_URL` (Render) and `VITE_API_URL` (Vercel) to the new URLs.
+Email is what sends invitations, password resets and approval notices, so set it up even if voters will get SMS.
+The free plan has a daily limit. Set `RESEND_DAILY_LIMIT` to your plan's limit (leave it empty if there is none) and
+sending waits for the next day instead of failing.
 
-No code changes required either way.
+## 3. Render (server)
 
-## Operations runbook (election day)
+1. New → **Blueprint**, choose this repository, the branch to deploy, and the blueprint file `server/render.yaml`.
+2. It creates a **paid** service. A free one sleeps when idle: voters would wait, and voting links would stop sending.
+3. Fill in the settings it asks for:
 
-**Before opening the election**
-1. Render: move the service off the free plan (`plan: starter` in `server/render.yaml`) — free instances sleep after ~15 min and take 30–60 s to wake. If that is not possible, re-enable the schedule in `.github/workflows/keep-alive.yml` *and* add an external uptime monitor.
-2. Uptime monitoring: point UptimeRobot / BetterStack (free tiers are fine) at `https://<render-url>/api/health/ready` every 1–5 min with e-mail/SMS alerts. `/api/health/ready` also proves the database connection works; `/api/health` is the lightweight check Render itself uses.
-3. Supabase → Database → Backups: confirm daily backups are on (Pro plan adds point-in-time recovery). Take a manual backup immediately before opening and again right after closing: `pg_dump "$DIRECT_URL" -Fc -f ida-$(date +%F-%H%M).dump`.
-4. Restore drill (do this once, on a *separate* scratch database, never on production): `createdb ida_restore && pg_restore -d ida_restore --no-owner ida-<date>.dump`, then start the server against it and open the dashboard.
-5. Do a dry run with fake voters in a separate election/database before using real data (import → issue links → vote → results → close).
-6. Rotate the seeded admin password; keep at least two active SUPER_ADMIN accounts. Password-reset e-mails are not wired up in production — a locked-out admin is reset by another SUPER_ADMIN under *Admin Accounts*.
+   | Setting | Value |
+   |---|---|
+   | `DATABASE_URL`, `DIRECT_URL` | From step 1 |
+   | `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY` | Generate both with the commands in `server/.env.example` |
+   | `CLIENT_URL`, `VOTING_LINK_BASE_URL` | `https://app.example.org`: https, no final slash |
+   | `COOKIE_SAME_SITE` | `strict` |
+   | `PUBLIC_SERVER_URL` | `https://api.example.org` |
+   | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_NAME`, `SEED_ADMIN_PASSWORD` | Your own first administrator account, with a strong password |
+   | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | From step 1 |
+   | `SUPABASE_PHOTOS_BUCKET` | `candidate-photos` |
+   | `EMAIL_PROVIDER`, `RESEND_API_KEY`, `EMAIL_FROM` | `resend`, the key, e.g. `Elections <elections@example.org>` |
+   | `PUBLIC_REGISTRATION_ENABLED` | `false` until you want other organisations to register |
+   | `SMS_ENABLED`, `WHATSAPP_ENABLED` | `false` until Twilio is ready; leave the `TWILIO_...` settings empty |
 
-**Rollback**
-- Frontend: Vercel → Deployments → "Promote to Production" on the previous deployment (instant).
-- Backend: Render → Deploys → "Rollback" to the previous deploy. Migrations are additive (new indexes only in the latest one), so rolling the code back is safe without touching the database.
-- Never run `prisma migrate reset` or `db push --force-reset` against the production database.
+4. Keep a copy of `TOKEN_ENCRYPTION_KEY` in a password manager. **Never change it while a secret ballot is open**: votes
+   waiting to be counted could no longer be read.
+5. Add the custom domain `api.example.org` to the service and create the DNS record Render shows.
 
-**During the election**
-- Use *Pause Election* (not close) for any interruption; use *Emergency Lock* only for suspected tampering.
-- Opening/closing/schedule edits require the Election Committee or Super Admin role.
-- The ballot structure (positions, candidates, seat counts) freezes once the first ballot is cast.
+The server checks these settings when it starts. If one is missing or malformed it does not start, and the log lists
+what to correct on lines beginning `[Config]`. Values are never printed.
+
+Deploys are manual (`autoDeploy: false`), so pushing code never restarts the server during an election. Deploy from the
+Render dashboard.
+
+## 4. Vercel (website)
+
+1. Import this repository and set **Root Directory** to `client`.
+2. Set these, then deploy:
+
+   | Setting | Value |
+   |---|---|
+   | `VITE_API_URL` | `https://api.example.org/api` |
+   | `VITE_PUBLIC_SITE_URL` | `https://app.example.org` |
+
+3. Add the domain `app.example.org`. These settings are built into the site, so redeploy after changing one.
+
+## 5. Delivery tracking
+
+- **Resend → Webhooks**: add `https://api.example.org/api/webhooks/resend` with the `email.*` events, put its signing
+  secret in `RESEND_WEBHOOK_SECRET` on Render, and redeploy.
+- **Twilio** needs no webhook setup: the server gives it the address when sending. It does need `TWILIO_AUTH_TOKEN`.
+
+## 6. Check the deployment
+
+- [ ] `https://api.example.org/api/health/ready` shows `READY`. `TENANT_ROLE_UNAVAILABLE` means the database user cannot
+      switch role: see `docs/TENANT_SECURITY.md` (L6).
+- [ ] You can sign in at `/admin/login`, and are **still signed in after reloading**, including in Safari or on an iPhone.
+- [ ] You changed the administrator password.
+- [ ] "Forgot password" sends an email that arrives.
+- [ ] You can create an organisation and upload a logo.
+- [ ] In Supabase, the newest rows of `audit_logs` show **your own** public address in `ipAddress`. If everyone shows the
+      same address, the sign-in limit (10 attempts in 15 minutes per address) would be shared by all users, and
+      `trust proxy` in `server/src/app.ts` needs adjusting before launch.
+- [ ] Sharing the site's address in WhatsApp shows the preview image.
+
+## 7. Trial election
+
+Use a separate election with 5–10 real people and their own phones:
+
+1. Import them, send links by the channels you will really use, and vote from iPhone and Android.
+2. Check that a used link is refused, that a reminder replaces the old link, and that the totals are right after closing.
+3. Download the PDF and Excel reports.
+
+## Before every election
+
+1. Set uptime alerts on `https://api.example.org/api/health/ready`.
+2. Take a backup just before opening and just after closing, using the `DIRECT_URL` value:
+   `pg_dump "$DIRECT_URL" -n public -Fc -f elections-$(date +%F-%H%M).dump`
+3. Once, practise restoring into a separate scratch database, never the live one:
+   ```bash
+   createdb restore_check
+   psql -d restore_check -c "CREATE ROLE platform_app NOLOGIN"
+   pg_restore -d restore_check --clean --if-exists --no-owner elections-<date>.dump
+   ```
+   Then start a local server against it with the same `TOKEN_ENCRYPTION_KEY`, and compare a few totals.
+4. Check that your Resend and Twilio limits cover every voter plus reminders.
+5. Make sure at least two people can manage the organisation.
+6. For thousands of voters, send links in stages. In a local load test the server handled about 30–50 complete votes a
+   second without losing or repeating any. A small Render service will be slower, so repeat the test on it, or use a
+   larger one on the day.
+
+## During an election
+
+- **Do not deploy** or change settings.
+- Use **Pause** for an interruption. Use **Lock** only if you suspect tampering.
+- Positions and candidates cannot change after the first vote.
+
+## If something goes wrong
+
+- **Website**: Vercel → Deployments → promote the previous one.
+- **Server**: Render → Deploys → roll back. Roll back only to a version that knows the current database changes; if unsure,
+  fix forward.
+- Never run `prisma migrate reset` or `prisma db push` on the live database.
+
+## Moving IDA's old elections here (optional)
+
+Not needed for new elections. Do it on a **copy** first, as described in `docs/PROGRESS.md` (Phase 13), and run
+`server/scripts/find-duplicate-contacts.ts` before migrating.

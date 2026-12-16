@@ -55,6 +55,8 @@ test('every table in the schema has Row Level Security enabled (blocks the Supab
 test('a non-owner role (like Supabase anon/authenticated) sees no rows even with SELECT granted', async () => {
   const { election } = await makeElection(orgA.id);
   await prisma.$executeRawUnsafe(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rls_probe') THEN CREATE ROLE rls_probe NOLOGIN; END IF; END $$`);
+  // A hosted database's owner is not a superuser, so it must be granted the role before switching to it.
+  await prisma.$executeRawUnsafe('GRANT rls_probe TO CURRENT_USER');
   await prisma.$executeRawUnsafe('GRANT USAGE ON SCHEMA public TO rls_probe');
   await prisma.$executeRawUnsafe('GRANT SELECT ON ALL TABLES IN SCHEMA public TO rls_probe');
 

@@ -451,3 +451,12 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
   - the voter's `phone` is stored as the international number, so admins see exactly what will be dialled, and SMS, WhatsApp and phone codes go to that number.
 - Changing the organisation's default calling code later does not change numbers already stored.
 - **Existing data** is not refused: old numbers keep working as before (sent with the old rules). `scripts/find-duplicate-contacts.ts` lists those that are not valid numbers so they can be corrected; editing a voter stores the checked number.
+
+## D-036 A vote and its audit record are one transaction; production settings are checked at start — Accepted (2026-12-16)
+
+- **Found by a load test** (1,000 voters at once): the `VOTE_CAST` audit row was written after the vote was committed. When no database connection was free, the audit write failed and 118 voters saw an error although their vote was recorded. Their retry then said they had already voted.
+- **Now** the audit row is written inside the vote's transaction: both are saved or neither is, and the link stays usable if it fails. It holds no choices, so a secret ballot stays as before (D-022).
+- Running out of database connections answers 503 "very busy, try again" instead of 500.
+- **Production settings** (`server/src/lib/productionConfig.ts`): in production the server refuses to start with missing or malformed settings, instead of falling back to `localhost` voting links. Features that are off are warnings. Values are never printed.
+- **Hosting**: paid plan, one instance (rate limits and the sending queue live in the process), manual deploys, Node 22, Frankfurt.
+- **Accepted audit findings**: `npm audit` still lists `exceljs` and the packages it brings (`unzipper`, `uuid`, `glob`, `archiver`). The affected file-extraction code is used only by its streaming reader and writer; this server uses neither (it loads and writes workbooks in memory). The only offered fix is a downgrade to a very old version. `ts-node-dev` is a development tool.

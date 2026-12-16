@@ -4,6 +4,22 @@ Chronological record of every change made to the platform copy. The IDA original
 
 ---
 
+## 2026-12-16 — Deployment preparation
+
+- **Fixed**: under heavy load a voter could see an error although their vote was recorded. The vote and its audit record are now one transaction (D-036).
+- The server refuses to start in production with missing or malformed settings (`lib/productionConfig.ts`).
+- Overload answers 503 instead of 500; idle connections are kept longer than the hosting proxy's.
+- `render.yaml`: paid plan, Frankfurt, one instance, manual deploys, `npm ci`, the missing Resend settings. Node 22 is pinned.
+- `DEPLOYMENT.md` rewritten for the platform.
+- Safe dependency updates (`cross-spawn`, `semver`).
+
+**Tests**
+- Run as a database user without superuser rights, like a hosted database's: 19 migrations, no drift, **239/239** ✅.
+- `e2e/smoke.mjs` **79/79** ✅, including a voter on a phone-sized screen.
+- Load test on the production build, local database, 10 connections: 1,000 voters at 50 at once, 3,000 at 300 and 3,000 at 1,000. Every vote was confirmed and counted exactly once, double submissions included; about 30–50 complete voters a second.
+
+---
+
 ## 2026-12-04 — Voter phone numbers from any country
 
 **What & why**: members of one organisation can live in different countries (D-035). Numbers were stored as typed and always read as Nigerian when sending, so a member abroad entered the local way never got their link, and it could reach a stranger.

@@ -3,15 +3,21 @@ services:
     name: election-platform-server
     runtime: node
     rootDir: server
-    # Free tier for now — no card required, but the service spins down after ~15 min idle and
-    # cold-starts (30-60+s) on the next request. Switch to `starter` before the real election goes
-    # live (a voter hitting a sleeping backend mid-vote would be a bad time to find out).
-    plan: free
+    # Close to the voters (West Africa) and to the database: use the same region in Supabase (eu-central-1).
+    # It cannot be changed after the service is created.
+    region: frankfurt
+    # Paid plan: a free service sleeps after ~15 minutes idle. Voters would wait for it to wake, and the
+    # queue that sends voting links runs inside this service, so sending would stop too.
+    plan: starter
+    # One instance only: rate limits are counted in memory, per instance.
+    numInstances: 1
+    # Deploys are started by hand, so a push can never restart the server during an election.
+    autoDeploy: false
     # --include=dev: NODE_ENV=production (below) makes plain `npm install` skip devDependencies,
     # but tsc needs typescript + every @types/* package to actually type-check the build. This is
     # a build-only container on Render's native Node runtime (not a separate build/run split), so
     # devDependencies sitting unused in node_modules afterward costs nothing.
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     # migrate deploy only applies pending migrations, and db seed upserts the bootstrap admin by
     # email (see prisma/seed.ts) — both are safe/idempotent to run on every deploy, not just the
     # first one. db seed only sets the password at creation time, though: changing
@@ -75,6 +81,12 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_WEBHOOK_SECRET
+        sync: false
+      - key: RESEND_DAILY_LIMIT
+        sync: false
+      - key: RESEND_ACCOUNT_EMAIL_RESERVE
         sync: false
       - key: SMS_ENABLED
         sync: false

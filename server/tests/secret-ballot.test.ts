@@ -257,3 +257,26 @@ test('under a concurrent burst with the election closing mid-way, every accepted
   assert.equal(await prisma.vote.count({ where: { electionId: election.id } }), accepted * 2);
   assert.equal(await prisma.vote.count({ where: { electionId: election.id, voterId: { not: null } } }), 0);
 });
+
+test('a vote and its audit record succeed or fail together: a voter is never told a recorded vote failed', async () => {
+  const election = await openSecretElection('Atomic audit');
+  const { voter, token } = await linkFor(election, 'Atomic Voter');
+  const ballot = (await (await api(`/voting/ballot/${token}`)).json()) as Ballot;
+  const selections = ballot.positions.map((p) => ({ positionId: p.id, candidateIds: [p.candidates[0].id] }));
+  const cast = () => api(`/voting/cast/${token}`, { method: 'POST', body: { selections } });
+
+  // Make only this election's VOTE_CAST audit row fail, as it could under overload.
+  await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action = 'VOTE_CAST' AND NEW."electionId" = '${election.id}' THEN RAISE EXCEPTION 'test: audit unavailable'; END IF; RETURN NEW; END $$`);
+  await prisma.$executeRawUnsafe('CREATE TRIGGER test_fail_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_fail_audit()');
+  try {
+    assert.equal((await cast()).status, 500);
+  } finally {
+    await prisma.$executeRawUnsafe('DROP TRIGGER test_fail_audit ON audit_logs');
+    await prisma.$executeRawUnsafe('DROP FUNCTION test_fail_audit()');
+  }
+  assert.equal((await prisma.voter.findUniqueOrThrow({ where: { id: voter.id } })).votingStatus, 'ISSUED', 'nothing was recorded');
+  assert.equal(await prisma.pendingBallot.count({ where: { electionId: election.id } }), 0);
+
+  assert.equal((await cast()).status, 201, 'the same link still works');
+  assert.equal(await prisma.auditLog.count({ where: { electionId: election.id, action: 'VOTE_CAST' } }), 1);
+});
