@@ -12,9 +12,34 @@ Where everything runs:
 
 Use **new** projects for all of them. Never reuse or connect to the original IDA system's.
 
-**Use your own domain from the first day.** Sign-in keeps admins signed in with a cookie. If the website and
+**Use your own domain for real elections.** Sign-in keeps admins signed in with a cookie. If the website and
 server are on unrelated addresses (`*.vercel.app` and `*.onrender.com`), Safari and private windows block it, and
 admins are signed out whenever they reload. Voters are not affected, since they do not sign in.
+
+## Free trial without a domain
+
+Good for trying everything with a few people; not for a real election. Follow the steps below with these differences:
+
+| Step | Difference |
+|---|---|
+| Supabase | The free plan is enough. It has no downloadable daily backups and pauses a project left unused for about a week. |
+| Render | `render.yaml` is set to the free plan. Skip the custom domain and use the `https://….onrender.com` address. |
+| Vercel | Skip the custom domain and use the `https://….vercel.app` address. |
+| `COOKIE_SAME_SITE` | `none` (not `strict`) |
+| `CLIENT_URL`, `VOTING_LINK_BASE_URL`, `VITE_PUBLIC_SITE_URL` | The Vercel address, no final slash |
+| `PUBLIC_SERVER_URL` | The Render address. `VITE_API_URL` is the same address followed by `/api`. |
+| Email | Without a domain, Resend only delivers to the address you signed up with. Set `EMAIL_FROM` to `Elections <onboarding@resend.dev>`. |
+| Messages to other testers | Twilio's WhatsApp Sandbox: each tester first sends the sandbox's join code from their phone. Set `WHATSAPP_ENABLED=true`, the Twilio settings, and leave `TWILIO_INVITE_CONTENT_SID` empty. |
+
+- **Order**: the server needs the website's address and the website needs the server's. Deploy Vercel first to learn its
+  address, then Render, then set `VITE_API_URL` on Vercel and redeploy it.
+- **Admins should use Chrome or Edge** in a normal window. Safari and private windows sign them out on reload. Voters can
+  use any browser.
+- **Keep it awake**: have a free uptime monitor open `https://….onrender.com/api/health/ready` every 5 minutes. Otherwise
+  the server sleeps, the first visit is slow, and queued voting links wait.
+
+When you buy a domain, change the addresses, set `COOKIE_SAME_SITE=strict`, verify the domain in Resend, change the Render
+plan to `starter`, and redeploy both. Do it between elections: links already sent use the old address.
 
 ## 1. Supabase (database and images)
 
@@ -48,7 +73,8 @@ sending waits for the next day instead of failing.
 ## 3. Render (server)
 
 1. New → **Blueprint**, choose this repository, the branch to deploy, and the blueprint file `server/render.yaml`.
-2. It creates a **paid** service. A free one sleeps when idle: voters would wait, and voting links would stop sending.
+2. It creates a **free** service, for the trial. Before a real election change `plan` to `starter` in that file: a free
+   service sleeps when idle, so voters would wait and voting links would stop sending.
 3. Fill in the settings it asks for:
 
    | Setting | Value |

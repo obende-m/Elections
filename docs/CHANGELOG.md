@@ -9,8 +9,8 @@ Chronological record of every change made to the platform copy. The IDA original
 - **Fixed**: under heavy load a voter could see an error although their vote was recorded. The vote and its audit record are now one transaction (D-036).
 - The server refuses to start in production with missing or malformed settings (`lib/productionConfig.ts`).
 - Overload answers 503 instead of 500; idle connections are kept longer than the hosting proxy's.
-- `render.yaml`: paid plan, Frankfurt, one instance, manual deploys, `npm ci`, the missing Resend settings. Node 22 is pinned.
-- `DEPLOYMENT.md` rewritten for the platform.
+- `render.yaml`: free plan for the trial (paid before a real election), Frankfurt, one instance, manual deploys, `npm ci`, the missing Resend settings. Node 22 is pinned.
+- `DEPLOYMENT.md` rewritten for the platform, with a section for a free trial without a domain.
 - Safe dependency updates (`cross-spawn`, `semver`).
 
 **Tests**

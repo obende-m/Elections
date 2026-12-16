@@ -458,5 +458,5 @@ Each decision lists the options considered, the choice, and the reasoning. Statu
 - **Now** the audit row is written inside the vote's transaction: both are saved or neither is, and the link stays usable if it fails. It holds no choices, so a secret ballot stays as before (D-022).
 - Running out of database connections answers 503 "very busy, try again" instead of 500.
 - **Production settings** (`server/src/lib/productionConfig.ts`): in production the server refuses to start with missing or malformed settings, instead of falling back to `localhost` voting links. Features that are off are warnings. Values are never printed.
-- **Hosting**: paid plan, one instance (rate limits and the sending queue live in the process), manual deploys, Node 22, Frankfurt.
+- **Hosting**: free plan for the trial, paid (`starter`) before a real election; one instance (rate limits and the sending queue live in the process), manual deploys, Node 22, Frankfurt.
 - **Accepted audit findings**: `npm audit` still lists `exceljs` and the packages it brings (`unzipper`, `uuid`, `glob`, `archiver`). The affected file-extraction code is used only by its streaming reader and writer; this server uses neither (it loads and writes workbooks in memory). The only offered fix is a downgrade to a very old version. `ts-node-dev` is a development tool.

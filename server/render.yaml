@@ -6,9 +6,10 @@ services:
     # Close to the voters (West Africa) and to the database: use the same region in Supabase (eu-central-1).
     # It cannot be changed after the service is created.
     region: frankfurt
-    # Paid plan: a free service sleeps after ~15 minutes idle. Voters would wait for it to wake, and the
-    # queue that sends voting links runs inside this service, so sending would stop too.
-    plan: starter
+    # Free for the trial. BEFORE A REAL ELECTION change this to `starter`: a free service sleeps after ~15 minutes
+    # idle. Voters would wait for it to wake, and the queue that sends voting links runs inside this service, so
+    # sending would stop too.
+    plan: free
     # One instance only: rate limits are counted in memory, per instance.
     numInstances: 1
     # Deploys are started by hand, so a push can never restart the server during an election.
